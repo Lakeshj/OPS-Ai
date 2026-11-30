@@ -14,6 +14,7 @@ const {
   GA4_DIMENSIONS,
 } = require("./ga4Catalog");
 const { sortGscPerformanceRows } = require("./gscPerformanceSort");
+const { logSheets } = require("./googleSheetsDiagnostics");
 
 const GSC_ROW_MAX = 5000;
 const GSC_RETURN_ALL_MAX = 10000;
@@ -35,7 +36,9 @@ const itemPayload = (item) => {
 };
 
 const inputItemsOf = (context) => {
-  if (Array.isArray(context.inputItems) && context.inputItems.length) {
+  // Preserve an explicit empty array (e.g. enrichment returned 0 items) —
+  // do not invent a blank [{json:{}}] that can mask skippedEmpty writes.
+  if (Array.isArray(context.inputItems)) {
     return context.inputItems;
   }
   if (context.input != null) return [{ json: context.input }];
@@ -1251,6 +1254,14 @@ const toSheetCell = (value, { valueInputMode = "USER_ENTERED" } = {}) => {
  * Resolve one mapping cell. `present` is false when the incoming field was
  * absent (or blank source) so updates can preserve existing sheet values.
  */
+/** Field values that must not clear existing sheet cells on update. */
+const isAbsentFieldValue = (raw) => {
+  if (raw === undefined || raw === null) return true;
+  if (typeof raw === "string" && !String(raw).trim()) return true;
+  if (Array.isArray(raw) && raw.length === 0) return true;
+  return false;
+};
+
 const resolveMappedCell = (
   payload,
   mapping,
@@ -1274,7 +1285,7 @@ const resolveMappedCell = (
   }
   if (source === "expression") {
     const raw = expr(mapping.expression || mapping.path || "", context, item);
-    if (raw == null || raw === "") {
+    if (isAbsentFieldValue(raw)) {
       return { value: "", present: false };
     }
     return { value: toSheetCell(raw, { valueInputMode }), present: true };
@@ -1282,7 +1293,7 @@ const resolveMappedCell = (
   const path = String(mapping.path || "").trim();
   if (!path) return { value: "", present: false };
   const raw = getPathValue(payload, path);
-  if (raw === undefined) return { value: "", present: false };
+  if (isAbsentFieldValue(raw)) return { value: "", present: false };
   return { value: toSheetCell(raw, { valueInputMode }), present: true };
 };
 
@@ -1780,6 +1791,23 @@ const runSheets = async (node, context, item, allItems) => {
       operation === "appendOrUpdateRows") &&
     writeItems.length === 0
   ) {
+    logSheets("write_summary", {
+      runId: context.runId || context.currentRunId || null,
+      nodeId: node.id || context.currentNodeId || null,
+      operation,
+      spreadsheetId,
+      sheet,
+      inputCount: Array.isArray(allItems) ? allItems.length : 0,
+      mappedCount: 0,
+      appended: 0,
+      updated: 0,
+      unchanged: 0,
+      skipped: 0,
+      failed: 0,
+      cellsUpdated: 0,
+      skippedEmpty: true,
+      reason: "no_writable_input_items",
+    });
     return {
       items: [],
       output: {
@@ -1788,6 +1816,21 @@ const runSheets = async (node, context, item, allItems) => {
         updatedRange: null,
         skippedEmpty: true,
         rowCount: 0,
+        writeSummary: {
+          inputCount: Array.isArray(allItems) ? allItems.length : 0,
+          mappedCount: 0,
+          matched: 0,
+          appended: 0,
+          updated: 0,
+          unchanged: 0,
+          skipped: 0,
+          failed: 0,
+          cellsUpdated: 0,
+          skippedEmpty: true,
+          reason: "no_writable_input_items",
+        },
+        message:
+          "Google Sheets write skipped — 0 writable items received from upstream. A successful workflow does not mean rows were updated.",
       },
       resolved: { credentialId, valueInputMode, skippedEmpty: true },
     };
@@ -1959,6 +2002,21 @@ const runSheets = async (node, context, item, allItems) => {
         "matchColumn is required for Append or Update. Choose a matching column from your configured or existing headers."
       );
     }
+    const startedAt = Date.now();
+    const diagBase = {
+      runId: context.runId || context.currentRunId || null,
+      nodeId: node.id || context.currentNodeId || null,
+      workspaceId: context.workspaceId || null,
+      operation,
+      spreadsheetId,
+      sheet,
+      matchColumn,
+      overwriteEmptyOnUpdate,
+    };
+    logSheets("input_count", {
+      ...diagBase,
+      inputCount: writeItems.length,
+    });
 
     return withSheetWriteLock(lockKey, async () => {
       let existingValues = await fetchSheetValues({
@@ -1966,6 +2024,10 @@ const runSheets = async (node, context, item, allItems) => {
         workspaceId: context.workspaceId,
         spreadsheetId,
         range,
+      });
+      logSheets("existing_headers_loaded", {
+        ...diagBase,
+        headersCount: existingValues[0]?.length || 0,
       });
 
       let headers = [];
@@ -1989,11 +2051,21 @@ const runSheets = async (node, context, item, allItems) => {
       const effectiveMappings = columnMappings.length
         ? columnMappings
         : headers.map((h) => ({ header: h, path: h, source: "field" }));
+      logSheets("mapping_resolved", {
+        ...diagBase,
+        mappedCount: effectiveMappings.length,
+        headersCount: headers.length,
+      });
 
       const matchIdx = headers.findIndex(
         (h) => normalizeHeaderKey(h) === normalizeHeaderKey(matchColumn)
       );
       if (matchIdx < 0) {
+        logSheets("write_failed", {
+          ...diagBase,
+          code: "GOOGLE_SHEETS_MATCH_COLUMN",
+          reason: "match_column_missing",
+        });
         throw new Error(
           `Matching column "${matchColumn}" was not found in the sheet header row. Add the header or choose Append rows.`
         );
@@ -2011,17 +2083,40 @@ const runSheets = async (node, context, item, allItems) => {
             : matchColumn;
 
       const existingIndexByKey = new Map();
+      const duplicateMatchKeys = new Set();
       for (let i = hasHeaderRow ? 1 : 0; i < existingValues.length; i += 1) {
         const row = existingValues[i] || [];
         const key = String(row[matchIdx] ?? "").trim();
         if (!key) continue;
-        if (!existingIndexByKey.has(key)) {
-          existingIndexByKey.set(key, i);
+        if (existingIndexByKey.has(key)) {
+          duplicateMatchKeys.add(key);
+          continue;
         }
+        existingIndexByKey.set(key, i);
       }
+      // Ambiguous keys must not update the first row or append another duplicate.
+      for (const key of duplicateMatchKeys) {
+        existingIndexByKey.delete(key);
+      }
+      logSheets("matching_completed", {
+        ...diagBase,
+        existingMatchKeys: existingIndexByKey.size,
+        duplicateMatchKeysInSheet: duplicateMatchKeys.size,
+        inputCount: writeItems.length,
+      });
 
       const toAppend = [];
       let updated = 0;
+      let unchanged = 0;
+      let skipped = 0;
+      let failed = 0;
+      let cellsUpdated = 0;
+      let matchedIncoming = 0;
+      const skipReasons = [];
+
+      const cellEqual = (a, b) =>
+        String(a == null ? "" : a).trim() === String(b == null ? "" : b).trim();
+
       for (const it of writeItems) {
         const payload = itemPayload(it) || {};
         let matchRaw;
@@ -2052,7 +2147,20 @@ const runSheets = async (node, context, item, allItems) => {
           return value == null ? "" : value;
         });
 
-        if (matchKey && existingIndexByKey.has(matchKey)) {
+        if (!matchKey) {
+          skipped += 1;
+          skipReasons.push("missing_match_key");
+          continue;
+        }
+
+        if (duplicateMatchKeys.has(matchKey)) {
+          skipped += 1;
+          skipReasons.push("ambiguous_match_key");
+          continue;
+        }
+
+        if (existingIndexByKey.has(matchKey)) {
+          matchedIncoming += 1;
           const sheetRowIndex = existingIndexByKey.get(matchKey);
           const absoluteRow = sheetRowIndex + 1;
           const existingRow = existingValues[sheetRowIndex] || [];
@@ -2075,44 +2183,121 @@ const runSheets = async (node, context, item, allItems) => {
             }
             return rowValues[i] == null ? "" : rowValues[i];
           });
+
+          let changedCells = 0;
+          for (let i = 0; i < merged.length; i += 1) {
+            if (!cellEqual(merged[i], existingRow[i])) changedCells += 1;
+          }
+          if (changedCells === 0) {
+            unchanged += 1;
+            continue;
+          }
+
           const endCol = columnIndexToLetter(
-            Math.max(headers.length, existingRow.length) - 1
+            Math.max(headers.length, existingRow.length, 1) - 1
           );
           const updateRange = sheet
             ? `${sheet}!A${absoluteRow}:${endCol}${absoluteRow}`
             : `A${absoluteRow}:${endCol}${absoluteRow}`;
-          await googleApiRequest({
-            credentialId,
-            workspaceId: context.workspaceId,
-            requiredType: "google_sheets",
-            url: `${sheetsValuesUrl(spreadsheetId, updateRange)}?valueInputOption=${encodeURIComponent(valueInputMode)}`,
-            method: "PUT",
-            body: { values: [merged] },
-          });
-          updated += 1;
+          try {
+            logSheets("update_started", {
+              ...diagBase,
+              matched: 1,
+              cellsUpdated: changedCells,
+            });
+            await googleApiRequest({
+              credentialId,
+              workspaceId: context.workspaceId,
+              requiredType: "google_sheets",
+              url: `${sheetsValuesUrl(spreadsheetId, updateRange)}?valueInputOption=${encodeURIComponent(valueInputMode)}`,
+              method: "PUT",
+              body: { values: [merged] },
+            });
+            existingValues[sheetRowIndex] = merged;
+            updated += 1;
+            cellsUpdated += changedCells;
+            logSheets("update_completed", {
+              ...diagBase,
+              updated: 1,
+              cellsUpdated: changedCells,
+            });
+          } catch (err) {
+            failed += 1;
+            logSheets("write_failed", {
+              ...diagBase,
+              code: err.code || "GOOGLE_SHEETS_UPDATE_FAILED",
+              reason: err.message || "update_failed",
+            });
+            throw err;
+          }
         } else {
           toAppend.push(rowValues);
-          if (matchKey) {
-            existingIndexByKey.set(
-              matchKey,
-              existingValues.length + toAppend.length - 1
-            );
-          }
+          existingIndexByKey.set(
+            matchKey,
+            existingValues.length + toAppend.length - 1
+          );
         }
       }
 
       let updatedRange = null;
       if (toAppend.length) {
-        const res = await googleApiRequest({
-          credentialId,
-          workspaceId: context.workspaceId,
-          requiredType: "google_sheets",
-          url: `${sheetsValuesUrl(spreadsheetId, range)}:append?valueInputOption=${encodeURIComponent(valueInputMode)}`,
-          method: "POST",
-          body: { values: toAppend },
-        });
-        updatedRange = res.body?.updates?.updatedRange || null;
+        try {
+          logSheets("append_started", {
+            ...diagBase,
+            appended: toAppend.length,
+          });
+          const res = await googleApiRequest({
+            credentialId,
+            workspaceId: context.workspaceId,
+            requiredType: "google_sheets",
+            url: `${sheetsValuesUrl(spreadsheetId, range)}:append?valueInputOption=${encodeURIComponent(valueInputMode)}`,
+            method: "POST",
+            body: { values: toAppend },
+          });
+          updatedRange = res.body?.updates?.updatedRange || null;
+          for (const row of toAppend) {
+            existingValues.push(row);
+            cellsUpdated += row.filter((c) => String(c == null ? "" : c).trim()).length;
+          }
+          logSheets("append_completed", {
+            ...diagBase,
+            appended: toAppend.length,
+            updatedRange,
+          });
+        } catch (err) {
+          failed += toAppend.length;
+          logSheets("write_failed", {
+            ...diagBase,
+            code: err.code || "GOOGLE_SHEETS_APPEND_FAILED",
+            reason: err.message || "append_failed",
+          });
+          throw err;
+        }
       }
+
+      const writeSummary = {
+        inputCount: writeItems.length,
+        mappedCount: effectiveMappings.length,
+        matched: matchedIncoming,
+        appended: toAppend.length,
+        updated,
+        unchanged,
+        skipped,
+        failed,
+        cellsUpdated,
+        skipReasons: [...new Set(skipReasons)],
+        duplicateMatchKeysInSheet: duplicateMatchKeys.size,
+        headersWritten,
+        columnsAdded,
+        overwriteEmptyOnUpdate,
+        durationMs: Date.now() - startedAt,
+      };
+      logSheets("write_summary", { ...diagBase, ...writeSummary });
+
+      const noWrites = updated === 0 && toAppend.length === 0;
+      const message = noWrites
+        ? `Google Sheets: no cells changed (in=${writeItems.length} matched=${matchedIncoming} unchanged=${unchanged} skipped=${skipped}). HTTP success does not mean enrichment wrote new values.`
+        : `Google Sheets: appended=${toAppend.length} updated=${updated} unchanged=${unchanged} skipped=${skipped} cellsUpdated=${cellsUpdated}.`;
 
       return {
         items: writeItems.map((it) => ({ json: itemPayload(it) || {} })),
@@ -2122,13 +2307,25 @@ const runSheets = async (node, context, item, allItems) => {
           updatedRange,
           appended: toAppend.length,
           updated,
+          unchanged,
+          skipped,
+          failed,
+          cellsUpdated,
           matchColumn,
           dataStartRow,
           headersWritten,
           columnsAdded,
           overwriteEmptyOnUpdate,
+          writeSummary,
+          message,
         },
-        resolved: { credentialId, valueInputMode, matchColumn, headersWritten },
+        resolved: {
+          credentialId,
+          valueInputMode,
+          matchColumn,
+          headersWritten,
+          writeSummary,
+        },
       };
     });
   }
@@ -2269,6 +2466,7 @@ module.exports = {
   withSheetWriteLock,
   resolveMappedRow,
   resolveMappedCell,
+  isAbsentFieldValue,
   missingConfiguredHeaders,
   findDuplicateHeaderKeys,
   normalizeHeaderKey,

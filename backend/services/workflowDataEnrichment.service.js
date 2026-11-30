@@ -441,7 +441,7 @@ const executeDataEnrichmentNode = async (node, context = {}) => {
     profileDepth: data.profileDepth || "basic",
     billingMode: effectiveBillingMode,
     remainingChargeUsd,
-    signal: context.signal || null,
+    signal: context.signal || context.abortSignal || null,
     onDiag: (event, payload) =>
       logEnrichment(event, { runId, nodeId, provider, ...payload }),
   });

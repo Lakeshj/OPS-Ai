@@ -19,6 +19,11 @@ import type {
 } from "@/modules/workflows/types";
 import { subworkflowErrorMessage } from "@/modules/workflows/subworkflowUx";
 import { isErrorRoutingTerminal } from "@/modules/workflows/errorRoutingUx";
+import {
+  createExecutionPollCoordinator,
+  isActiveRunStatus,
+  isTerminalRunStatus,
+} from "@/modules/workflows/executionPollCoordinator";
 
 type Props = {
   focusMode?: boolean;
@@ -45,6 +50,53 @@ export default function WorkflowEditorPage({
     useState<WorkflowErrorRouting | null>(null);
   const [resuming, setResuming] = useState(false);
   const pollAbortRef = useRef(0);
+  const pollCoordinatorRef = useRef(
+    createExecutionPollCoordinator<WorkflowRun>({
+      getRun: async (runId) => workflowsApi.getRun(workflowId, runId),
+      getLineage: async (runId) => workflowsApi.getRunLineage(workflowId, runId),
+      getErrorRouting: async (runId) =>
+        workflowsApi.getErrorRouting(workflowId, runId),
+      isErrorRoutingTerminal: (routing) =>
+        isErrorRoutingTerminal(routing as WorkflowErrorRouting),
+      lineageEveryNTicks: 5,
+    })
+  );
+
+  // Keep coordinator closures on the current workflowId.
+  useEffect(() => {
+    pollCoordinatorRef.current = createExecutionPollCoordinator<WorkflowRun>({
+      getRun: async (runId) => workflowsApi.getRun(workflowId, runId),
+      getLineage: async (runId) => workflowsApi.getRunLineage(workflowId, runId),
+      getErrorRouting: async (runId) =>
+        workflowsApi.getErrorRouting(workflowId, runId),
+      isErrorRoutingTerminal: (routing) =>
+        isErrorRoutingTerminal(routing as WorkflowErrorRouting),
+      lineageEveryNTicks: 5,
+    });
+  }, [workflowId]);
+
+  const applyPollResult = useCallback(
+    (result: {
+      run: WorkflowRun | null;
+      lineage: unknown | null | undefined;
+      errorRouting: unknown | null | undefined;
+      stale: boolean;
+      skippedOverlap: boolean;
+    }) => {
+      if (result.stale || result.skippedOverlap) return;
+      if (result.run) setLatestRun(result.run);
+      if (result.lineage !== undefined) {
+        setLineage((result.lineage as WorkflowRunLineage) || null);
+      }
+      if (result.errorRouting !== undefined) {
+        const routing = result.errorRouting as WorkflowErrorRouting | null;
+        setErrorRouting(
+          !routing || routing.role === "none" ? null : routing
+        );
+      }
+    },
+    []
+  );
 
   const refreshLineage = useCallback(
     async (run: WorkflowRun | null) => {
@@ -76,6 +128,16 @@ export default function WorkflowEditorPage({
       }
     },
     [workflowId]
+  );
+
+  const syncRunIdInUrl = useCallback(
+    (runId: string) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (params.get("runId") === runId) return;
+      params.set("runId", runId);
+      router.replace(`/workflows/${workflowId}?${params.toString()}`);
+    },
+    [router, searchParams, workflowId]
   );
 
   const load = useCallback(async () => {
@@ -126,6 +188,8 @@ export default function WorkflowEditorPage({
             const runs = await workflowsApi.listRuns(workflowId);
             if (runs[0]) {
               detailed = await workflowsApi.getRun(workflowId, runs[0].id);
+              // Keep URL runId aligned with the run actually shown (avoid dual IDs).
+              syncRunIdInUrl(detailed.id);
             }
           }
         } else {
@@ -142,6 +206,9 @@ export default function WorkflowEditorPage({
         detailed = null;
       }
       setLatestRun(detailed);
+      if (detailed?.id) {
+        pollCoordinatorRef.current.resetForRun(detailed.id);
+      }
       await refreshLineage(detailed);
       await refreshErrorRouting(detailed);
     } catch (error) {
@@ -151,39 +218,51 @@ export default function WorkflowEditorPage({
     } finally {
       setLoading(false);
     }
-  }, [workflowId, runIdParam, refreshLineage, refreshErrorRouting]);
+  }, [workflowId, runIdParam, refreshLineage, refreshErrorRouting, syncRunIdInUrl]);
 
   useEffect(() => {
     load();
   }, [load]);
 
+  // Abort in-flight poll loops when leaving the editor.
+  useEffect(() => {
+    return () => {
+      pollAbortRef.current += 1;
+      pollCoordinatorRef.current.bump();
+    };
+  }, []);
+
   const pollRun = async (runId: string) => {
     const token = ++pollAbortRef.current;
+    pollCoordinatorRef.current.resetForRun(runId);
     let last: WorkflowRun | null = latestRun;
     for (let i = 0; i < 120; i++) {
       if (token !== pollAbortRef.current) return last;
-      const run = await workflowsApi.getRun(workflowId, runId);
-      last = run;
-      setLatestRun(run);
-      void refreshLineage(run);
-      void refreshErrorRouting(run);
-      if (
-        run.status === "succeeded" ||
-        run.status === "failed" ||
-        run.status === "cancelled"
-      ) {
-        // After source terminal, keep following Error Workflow briefly.
+      const result = await pollCoordinatorRef.current.tick(runId);
+      if (token !== pollAbortRef.current || result.stale) return last;
+      if (result.skippedOverlap) {
+        await new Promise((r) => setTimeout(r, 200));
+        continue;
+      }
+      if (result.run) {
+        last = result.run;
+        applyPollResult(result);
+      }
+      const run = result.run;
+      if (!run) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      if (isTerminalRunStatus(run.status)) {
         if (run.status === "failed") {
           for (let j = 0; j < 40; j++) {
             if (token !== pollAbortRef.current) return last;
             await new Promise((r) => setTimeout(r, 1500));
-            const routing = await workflowsApi
-              .getErrorRouting(workflowId, run.id)
-              .catch(() => null);
-            if (routing) {
-              setErrorRouting(routing.role === "none" ? null : routing);
-              if (isErrorRoutingTerminal(routing)) break;
-            }
+            const follow = await pollCoordinatorRef.current.tick(run.id);
+            if (token !== pollAbortRef.current || follow.stale) return last;
+            applyPollResult(follow);
+            const routing = follow.errorRouting as WorkflowErrorRouting | null;
+            if (routing && isErrorRoutingTerminal(routing)) break;
           }
         }
         return run;
@@ -209,82 +288,46 @@ export default function WorkflowEditorPage({
     return last;
   };
 
-  // Keep refreshing while a loaded run is waiting / active
+  // Single coordinated background poll while the viewed run is active,
+  // or while Error Workflow dispatch is still non-terminal.
   useEffect(() => {
     if (!workflowId || !latestRun?.id) return;
-    if (
-      latestRun.status !== "waiting" &&
-      latestRun.status !== "queued" &&
-      latestRun.status !== "running"
-    ) {
-      return;
-    }
     if (running || resuming) return;
+    const followError =
+      Boolean(errorRouting) && !isErrorRoutingTerminal(errorRouting);
+    if (!isActiveRunStatus(latestRun.status) && !followError) return;
+
     let cancelled = false;
+    const runId = latestRun.id;
     const tick = async () => {
+      if (cancelled || pollCoordinatorRef.current.isInFlight) return;
       try {
-        const run = await workflowsApi.getRun(workflowId, latestRun.id);
-        if (cancelled) return;
-        setLatestRun(run);
-        void refreshLineage(run);
-        void refreshErrorRouting(run);
+        const result = await pollCoordinatorRef.current.tick(runId);
+        if (cancelled || result.stale || result.skippedOverlap) return;
+        applyPollResult(result);
       } catch {
         // ignore transient poll errors
       }
     };
+    void tick();
     const id = window.setInterval(() => void tick(), 2000);
     return () => {
       cancelled = true;
       window.clearInterval(id);
+      pollCoordinatorRef.current.bump();
     };
   }, [
     workflowId,
     latestRun?.id,
     latestRun?.status,
-    running,
-    resuming,
-    refreshLineage,
-    refreshErrorRouting,
-  ]);
-
-  // Part 11C — follow Error Workflow dispatch after source is terminal failed/handler waiting
-  useEffect(() => {
-    if (!workflowId || !latestRun?.id) return;
-    if (running || resuming) return;
-    if (!errorRouting || isErrorRoutingTerminal(errorRouting)) return;
-    let cancelled = false;
-    const tick = async () => {
-      try {
-        const routing = await workflowsApi.getErrorRouting(
-          workflowId,
-          latestRun.id
-        );
-        if (cancelled) return;
-        setErrorRouting(routing.role === "none" ? null : routing);
-        // If handler is waiting on this same run (handler role), also refresh run.
-        if (routing.role === "handler") {
-          const run = await workflowsApi.getRun(workflowId, latestRun.id);
-          if (!cancelled) setLatestRun(run);
-        }
-      } catch {
-        // ignore
-      }
-    };
-    const id = window.setInterval(() => void tick(), 2000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-    // Depend on routing identity fields, not the whole object (avoids interval thrash).
-  }, [
-    workflowId,
-    latestRun?.id,
     errorRouting?.role,
     errorRouting?.dispatch?.status,
     errorRouting?.dispatch?.errorRunId,
     errorRouting?.errorRun?.status,
     running,
     resuming,
+    applyPollResult,
+    errorRouting,
   ]);
 
   const handleSave = async (

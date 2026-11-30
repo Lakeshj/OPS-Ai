@@ -17,6 +17,8 @@ const { enrichNative } = require("./providers/opsaiNative");
 const { enrichApollo } = require("./providers/apollo");
 const { enrichApify } = require("./providers/apify");
 const { enrichHunter } = require("./providers/hunter");
+const { fieldCapability } = require("./fieldCapabilities");
+const { createApifyLookupSession } = require("./apifyBatch");
 
 const resolveMappedInput = (item, inputMap = {}) => {
   const map = { ...DEFAULT_INPUT_MAP, ...(inputMap || {}) };
@@ -206,7 +208,92 @@ const enrichItems = async ({
       ? Number(remainingChargeUsd)
       : null;
 
+  // Apify: batch-prefetch unique identities (reduces Actor runs vs one-per-lead).
+  let apifySession = null;
+  if (provider === "apify") {
+    apifySession = createApifyLookupSession({
+      credential,
+      workspaceId,
+      cacheTtlMs,
+      allowLive,
+      fetchImpl,
+      profileDepth,
+      remainingChargeUsd: budgetRemaining,
+      signal,
+    });
+    const profileUrls = [];
+    const companyKeys = [];
+    for (let pi = 0; pi < slice.length; pi += 1) {
+      const raw = slice[pi];
+      const base =
+        raw && typeof raw === "object" && raw.json && typeof raw.json === "object"
+          ? cloneJson(raw.json)
+          : cloneJson(raw || {});
+      const mapped = resolveMappedInput(base, inputMap);
+      const identity = resolveIdentity(mapped, base);
+      let missing = useMissingOnly
+        ? listMissingFields(base, effectiveFields)
+        : [...effectiveFields];
+      if (useRefresh) missing = [...effectiveFields];
+      missing = missing.filter((f) => fieldCapability(provider, f).supported);
+      const needsPerson = missing.some((f) =>
+        /^(author\.(name|headline|company|location|profileUrl)|company\.linkedinUrl)$/.test(
+          f
+        )
+      );
+      const needsCompany = missing.some(
+        (f) =>
+          f.startsWith("company.") ||
+          f === "contact.phone" ||
+          f === "author.company"
+      );
+      if (needsPerson && identity.personLinkedInUrl) {
+        profileUrls.push(identity.personLinkedInUrl);
+      }
+      if (needsCompany) {
+        const ck =
+          identity.companyLinkedInUrl ||
+          identity.domain ||
+          identity.companyWebsite ||
+          "";
+        if (ck) companyKeys.push(ck);
+      }
+    }
+    diag("progress", {
+      stage: "prefetch_profiles",
+      processed: 0,
+      remaining: slice.length,
+      enriched: 0,
+      skipped: 0,
+      failed: 0,
+    });
+    const prefP = await apifySession.prefetchProfiles(profileUrls);
+    const prefC = await apifySession.prefetchCompanies(companyKeys);
+    report.providerRequests +=
+      Number(prefP.actorRuns || 0) + Number(prefC.actorRuns || 0);
+    if (apifySession.stats().estimatedChargeUsd) {
+      report.estimatedChargeUsd += apifySession.stats().estimatedChargeUsd;
+      if (budgetRemaining != null) {
+        budgetRemaining = apifySession.stats().remainingChargeUsd;
+      }
+    }
+    diag("batch_prefetch", {
+      profileActorRuns: prefP.actorRuns || 0,
+      companyActorRuns: prefC.actorRuns || 0,
+      profileUrls: prefP.urlsRequested || 0,
+      companyKeys: prefC.urlsRequested || 0,
+      cacheHits: apifySession.stats().cacheHits || 0,
+    });
+  }
+
   for (let i = 0; i < slice.length; i += 1) {
+    if (signal?.aborted) {
+      throw new AppError(
+        "Data Enrichment cancelled.",
+        499,
+        "DATA_ENRICHMENT_CANCELLED"
+      );
+    }
     const raw = slice[i];
     const base =
       raw && typeof raw === "object" && raw.json && typeof raw.json === "object"
@@ -228,11 +315,31 @@ const enrichItems = async ({
     if (operation === "verify_work_email") {
       missing = ["contact.workEmail"];
     }
+    // Keep local/native-capable fields; drop provider-unsupported for external lookup.
+    const nativeCapable = missing.filter(
+      (f) =>
+        f.startsWith("requirement.") ||
+        f === "matchedCategories" ||
+        fieldCapability("opsai_native", f).supported
+    );
+    const providerCapable = missing.filter(
+      (f) => fieldCapability(provider, f).supported
+    );
+    missing = [...new Set([...nativeCapable, ...providerCapable])];
     diag("missing_fields", {
       index: i,
       missingFieldCount: missing.length,
       personStatus: identity.person?.status,
       companyStatus: identity.company?.status,
+    });
+    diag("progress", {
+      stage: "enriching",
+      index: i,
+      processed: report.processed,
+      remaining: Math.max(0, slice.length - i),
+      enriched: report.enriched,
+      skipped: report.skipped,
+      failed: report.failed,
     });
 
     const itemStatus = {
@@ -330,7 +437,9 @@ const enrichItems = async ({
         } else {
           const apify = await enrichApify({
             identity,
-            missingFields: remainingMissing,
+            missingFields: remainingMissing.filter(
+              (f) => fieldCapability("apify", f).supported
+            ),
             credential,
             workspaceId,
             cacheTtlMs,
@@ -342,6 +451,7 @@ const enrichItems = async ({
             billingMode,
             remainingChargeUsd: budgetRemaining,
             signal,
+            lookupSession: apifySession,
           });
           report.providerRequests += apify.lookups || 0;
           if (apify.estimatedChargeUsd) {
@@ -517,12 +627,24 @@ const enrichItems = async ({
   }
 
   report.outputCount = outItems.length;
+  if (apifySession) {
+    report.apifyBatch = apifySession.stats();
+  }
+  diag("progress", {
+    stage: "completed",
+    processed: report.processed,
+    remaining: 0,
+    enriched: report.enriched,
+    skipped: report.skipped,
+    failed: report.failed,
+  });
   diag("output_count", {
     outputCount: report.outputCount,
     enriched: report.enriched,
     skipped: report.skipped,
     failed: report.failed,
     notProcessed: report.notProcessed,
+    providerRequests: report.providerRequests,
   });
 
   return { items: outItems, report };

@@ -69,7 +69,10 @@ const makeSheetStore = (initial = []) => {
           grid[0][colIndex + i] = row[i];
         }
       } else {
-        const rowMatch = decoded.match(/A(\d+)/i);
+        const valuesSeg = String(u).split("/values/")[1] || "";
+        const rangePart = decodeURIComponent(valuesSeg.split("?")[0] || "");
+        const rowMatch =
+          rangePart.match(/!A(\d+)/i) || rangePart.match(/^A(\d+)/i);
         const idx = rowMatch ? Number(rowMatch[1]) - 1 : grid.length;
         grid[idx] = [...row];
       }

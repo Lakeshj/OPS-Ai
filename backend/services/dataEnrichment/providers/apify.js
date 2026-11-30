@@ -237,6 +237,7 @@ const enrichApify = async ({
   billingMode = "free",
   remainingChargeUsd = null,
   signal = null,
+  lookupSession = null,
 } = {}) => {
   const missing = missingFields || [];
   const depth = String(profileDepth || "basic").toLowerCase() === "full" ? "full" : "basic";
@@ -255,6 +256,7 @@ const enrichApify = async ({
   let lookups = 0;
   let estimatedChargeUsd = 0;
   const statuses = [];
+  const statsBefore = lookupSession?.stats?.() || null;
 
   if (needsPerson) {
     if (!personLookupAllowed(identity) || !identity.personLinkedInUrl) {
@@ -271,8 +273,14 @@ const enrichApify = async ({
         identityKey: identity.personLinkedInUrl,
         fieldsKey: `depth:${depth}`,
       };
+      let profile = null;
+      if (lookupSession) {
+        profile = await lookupSession.getProfile(identity.personLinkedInUrl, {
+          fixtureProfile,
+        });
+      } else {
       const cached = await getCachedDurable(keyParts);
-      let profile = cached;
+      profile = cached;
       if (!profile && fixtureProfile) {
         profile = fixtureProfile;
         await setCachedDurable(keyParts, profile, cacheTtlMs);
@@ -317,12 +325,13 @@ const enrichApify = async ({
             ) || collected.items?.[0] || null;
           if (profile) await setCachedDurable(keyParts, profile, cacheTtlMs);
         }
-      } else if (!profile && !allowLive) {
-        statuses.push({
-          kind: "person",
-          status: "skipped",
-          reason: "live_apify_disabled",
-        });
+        } else if (!profile && !allowLive) {
+          statuses.push({
+            kind: "person",
+            status: "skipped",
+            reason: "live_apify_disabled",
+          });
+        }
       }
 
       if (profile) {
@@ -371,8 +380,12 @@ const enrichApify = async ({
         identityKey,
         fieldsKey: "firmographics",
       };
+      let company = null;
+      if (lookupSession) {
+        company = await lookupSession.getCompany(identityKey, { fixtureCompany });
+      } else {
       const cached = await getCachedDurable(keyParts);
-      let company = cached;
+      company = cached;
       if (!company && fixtureCompany) {
         company = fixtureCompany;
         await setCachedDurable(keyParts, company, cacheTtlMs);
@@ -415,12 +428,13 @@ const enrichApify = async ({
           company = collected.items?.[0] || null;
           if (company) await setCachedDurable(keyParts, company, cacheTtlMs);
         }
-      } else if (!company && !allowLive) {
-        statuses.push({
-          kind: "company",
-          status: "skipped",
-          reason: "live_apify_disabled",
-        });
+        } else if (!company && !allowLive) {
+          statuses.push({
+            kind: "company",
+            status: "skipped",
+            reason: "live_apify_disabled",
+          });
+        }
       }
 
       if (company) {
@@ -436,6 +450,15 @@ const enrichApify = async ({
         statuses.push({ kind: "company", status: "unmatched" });
       }
     }
+  }
+
+  if (lookupSession && statsBefore) {
+    const after = lookupSession.stats();
+    lookups += Math.max(0, (after.actorRuns || 0) - (statsBefore.actorRuns || 0));
+    estimatedChargeUsd += Math.max(
+      0,
+      (after.estimatedChargeUsd || 0) - (statsBefore.estimatedChargeUsd || 0)
+    );
   }
 
   return {

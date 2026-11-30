@@ -35,6 +35,13 @@ const SAFE_KEYS = new Set([
   "httpStatus",
   "actorId",
   "durationMs",
+  "processed",
+  "remaining",
+  "stage",
+  "profileActorRuns",
+  "companyActorRuns",
+  "profileUrls",
+  "companyKeys",
 ]);
 
 const stripUnsafe = (value, depth = 0) => {

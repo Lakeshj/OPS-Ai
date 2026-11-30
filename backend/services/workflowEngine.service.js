@@ -2618,6 +2618,7 @@ module.exports = {
   getNodeInputPreview,
   buildExpressionPreviewContext,
   buildGraph,
+  collectIncomingItems,
   findStartNodes,
   findBackEdges,
   createScheduler,

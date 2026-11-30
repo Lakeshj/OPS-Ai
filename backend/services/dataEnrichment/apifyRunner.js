@@ -87,23 +87,42 @@ const runEnrichmentActor = async ({
   const runId = runData.id;
   const startedAt = Date.now();
   let status = String(runData.status || "RUNNING").toUpperCase();
-  while (!TERMINAL.has(status)) {
-    if (Date.now() - startedAt > DEFAULT_RUN.maxPollMs) {
-      try {
-        await client.abortRun(runId);
-      } catch (_) {
-        /* ignore */
-      }
-      throw new AppError(
-        "Apify enrichment run timed out.",
-        408,
-        "DATA_ENRICHMENT_APIFY_TIMEOUT"
-      );
+  const abortActor = async () => {
+    try {
+      await client.abortRun(runId);
+    } catch (_) {
+      /* ignore */
     }
-    await sleep(DEFAULT_RUN.pollIntervalMs, signal);
-    const polled = await client.getRun(runId, { signal });
-    runData = polled.body?.data || polled.body;
-    status = String(runData.status || "").toUpperCase();
+  };
+  const onCancel = () => {
+    void abortActor();
+  };
+  if (signal) signal.addEventListener("abort", onCancel, { once: true });
+  try {
+    while (!TERMINAL.has(status)) {
+      if (signal?.aborted) {
+        await abortActor();
+        throw new AppError(
+          "Apify run cancelled.",
+          499,
+          "DATA_ENRICHMENT_APIFY_CANCELLED"
+        );
+      }
+      if (Date.now() - startedAt > DEFAULT_RUN.maxPollMs) {
+        await abortActor();
+        throw new AppError(
+          "Apify enrichment run timed out.",
+          408,
+          "DATA_ENRICHMENT_APIFY_TIMEOUT"
+        );
+      }
+      await sleep(DEFAULT_RUN.pollIntervalMs, signal);
+      const polled = await client.getRun(runId, { signal });
+      runData = polled.body?.data || polled.body;
+      status = String(runData.status || "").toUpperCase();
+    }
+  } finally {
+    if (signal) signal.removeEventListener("abort", onCancel);
   }
 
   if (status === "FAILED") {
