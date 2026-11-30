@@ -466,10 +466,18 @@ const getLinkedInLeadDiscoveryCatalog = () => {
   } catch (_) {
     nativeStatus = null;
   }
+  const {
+    SHEETS_COMPAT_PATHS,
+    LEGACY_COMPAT_PATHS,
+    SOURCE_PLATFORM,
+  } = require("./linkedinLeadDiscovery/outputContract");
   return {
     operations: Object.values(OPERATIONS),
     providers: Object.values(PROVIDERS),
     library: getPublicLibrary(),
+    itemOutputPaths: [...SHEETS_COMPAT_PATHS, ...LEGACY_COMPAT_PATHS],
+    sheetsCompatPaths: [...SHEETS_COMPAT_PATHS],
+    sourcePlatform: SOURCE_PLATFORM,
     nativeStatus,
     nativeSources: [
       {

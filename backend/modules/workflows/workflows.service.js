@@ -262,6 +262,12 @@ const validateDefinition = (definition) => {
       } = require("../../services/workflowXLeadDiscovery.service");
       node.data = sanitizeXLeadDiscoveryNodeData(node.data);
     }
+    if (type === "googleSheets" && node.data) {
+      const {
+        sanitizeGoogleSheetsNodeData,
+      } = require("../../services/workflowGoogleNodes.service");
+      node.data = sanitizeGoogleSheetsNodeData(node.data);
+    }
   }
   const switchErrors = validateSwitchEdges(definition);
   if (switchErrors.length > 0) {

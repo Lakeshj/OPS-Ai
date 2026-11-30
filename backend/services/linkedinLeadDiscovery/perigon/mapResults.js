@@ -30,6 +30,7 @@ const mapAuthor = (author) => {
     headline,
     profileUrl,
     company: null,
+    location: asString(author.location || author.geo || author.geoLocation),
     username: asString(author.username || author.publicIdentifier),
     type: asString(author.type),
   };

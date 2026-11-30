@@ -60,8 +60,82 @@ const mapApifyItem = (raw) => {
         company: asString(
           raw.authorCompany || authorObj?.company || authorObj?.companyName
         ),
+        location: asString(
+          authorObj?.location ||
+            authorObj?.geoLocation ||
+            raw.authorLocation ||
+            raw.location
+        ),
       }
     : null;
+
+  const companyObj =
+    raw.company && typeof raw.company === "object" ? raw.company : null;
+  const companyWebsite = asString(
+    companyObj?.website || raw.companyWebsite || raw.website
+  );
+  const companyLinkedInUrl = asString(
+    companyObj?.linkedinUrl ||
+      companyObj?.url ||
+      raw.companyLinkedInUrl ||
+      raw.companyUrl ||
+      raw.authorCompanyUrl
+  );
+  const company =
+    companyWebsite ||
+    companyLinkedInUrl ||
+    companyObj?.industry ||
+    raw.companyIndustry ||
+    raw.industry ||
+    companyObj?.employeeSize ||
+    companyObj?.staffCount ||
+    raw.companySize ||
+    companyObj?.foundedYear ||
+    raw.foundedYear ||
+    companyObj?.annualTurnover ||
+    companyObj?.description ||
+    raw.companyDescription
+      ? {
+          website: companyWebsite,
+          linkedinUrl: companyLinkedInUrl,
+          industry: asString(
+            companyObj?.industry || raw.companyIndustry || raw.industry
+          ),
+          employeeSize: asString(
+            companyObj?.employeeSize ||
+              companyObj?.staffCount ||
+              companyObj?.companySize ||
+              raw.companySize ||
+              raw.employeeSize
+          ),
+          foundedYear: asString(
+            companyObj?.foundedYear || companyObj?.founded || raw.foundedYear
+          ),
+          annualTurnover: asString(
+            companyObj?.annualTurnover || companyObj?.revenue || raw.revenue
+          ),
+          description: asString(
+            companyObj?.description || raw.companyDescription
+          ),
+        }
+      : null;
+
+  const contact = (() => {
+    const workEmail = asString(
+      raw.contact?.workEmail ||
+        raw.workEmail ||
+        raw.businessEmail ||
+        raw.companyEmail
+    );
+    const phone = asString(
+      raw.contact?.phone ||
+        raw.workPhone ||
+        raw.businessPhone ||
+        raw.companyPhone
+    );
+    if (!workEmail && !phone) return null;
+    return { workEmail, phone };
+  })();
 
   const likes = asNumber(
     engObj?.likes ??
@@ -116,6 +190,8 @@ const mapApifyItem = (raw) => {
     publishedAt,
     publishedAtVerified: Boolean(publishedAt),
     author,
+    company,
+    contact,
     engagement: hasEngagement ? { likes, comments, reposts } : null,
     _sourceAdapter: "apify_linkedin_all_in_one",
     _fixture: false,

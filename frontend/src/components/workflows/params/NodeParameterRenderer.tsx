@@ -58,6 +58,7 @@ import { FacebookPagePickerField } from "./FacebookPagePickerField";
 import { FacebookPagePostPickerField } from "./FacebookPagePostPickerField";
 import { LinkedInLeadDiscoveryFields } from "./LinkedInLeadDiscoveryFields";
 import { LeadDiscoveryFields } from "./LeadDiscoveryFields";
+import { GoogleSheetsColumnMappingField } from "./GoogleSheetsColumnMappingField";
 import { MetaAdsFiltersField } from "./MetaAdsFiltersField";
 import type { KeywordAssistant, WorkspaceDocument } from "@/modules/shared/types";
 import type { GoogleAdsSourceNodeRef } from "@/modules/workflows/googleAdsMcpSource";
@@ -369,6 +370,16 @@ function renderSpecial(
           values={values}
           onChange={onChange}
           workspaceId={context.workspaceId}
+        />
+      );
+    case "googleSheetsColumnMapping":
+      return (
+        <GoogleSheetsColumnMappingField
+          key={param.name}
+          param={param}
+          values={values}
+          onChange={onChange}
+          previewContext={context.previewContext}
         />
       );
     case "metaAdsFilters":

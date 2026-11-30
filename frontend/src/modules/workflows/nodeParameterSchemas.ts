@@ -3590,31 +3590,29 @@ export const NODE_PARAMETER_SCHEMAS: Record<WorkflowNodeType, ParamDescriptor[]>
         name: "matchColumn",
         displayName: "Matching column",
         type: "string",
-        placeholder: "Source Post ID",
+        placeholder: "Column header name",
         expression: true,
         description:
-          "Header name used to find existing rows for Append or Update. New keys append; matching keys update in place.",
+          "Header name used to find existing rows for Append or Update. Choose any configured or existing header — nothing is hardcoded.",
         displayOptions: { show: { operation: ["appendOrUpdateRows"] } },
       },
       {
         name: "columnMappings",
-        displayName: "Column mapping",
-        type: "fixedCollection",
+        displayName: "Columns & mapping",
+        type: "json",
         default: [],
+        customRenderer: "googleSheetsColumnMapping",
         description:
-          "Map sheet headers to item fields or dotted paths (author.name, engagement.likes). Leave empty to use top-level keys.",
-        fields: [
-          { name: "header", displayName: "Sheet column", type: "string" },
-          {
-            name: "path",
-            displayName: "Item field path",
-            type: "string",
-            placeholder: "author.name",
-          },
-        ],
+          "Define spreadsheet columns and map each to an incoming field, expression, static value, or leave blank.",
         displayOptions: {
           show: {
-            operation: ["appendRows", "appendOrUpdateRows", "updateRows"],
+            operation: [
+              "appendRows",
+              "appendOrUpdateRows",
+              "updateRows",
+              "createSpreadsheet",
+              "addSheet",
+            ],
           },
         },
       },
@@ -3629,7 +3627,13 @@ export const NODE_PARAMETER_SCHEMAS: Record<WorkflowNodeType, ParamDescriptor[]>
         ],
         displayOptions: {
           show: {
-            operation: ["appendRows", "appendOrUpdateRows", "updateRows"],
+            operation: [
+              "appendRows",
+              "appendOrUpdateRows",
+              "updateRows",
+              "createSpreadsheet",
+              "addSheet",
+            ],
           },
         },
       },

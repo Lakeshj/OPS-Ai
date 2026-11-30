@@ -1,0 +1,432 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import type { ParamDescriptor } from "@/modules/workflows/nodeContract";
+import type { WorkflowNodeData, WorkflowNodeType } from "@/modules/workflows/types";
+import type { FieldPreviewContext } from "./ParamFields";
+import { ExpressionField } from "../ExpressionField";
+import { ItemFieldSelector } from "../ItemFieldSelector";
+import {
+  findDuplicateHeaders,
+  mappingsFromHeaders,
+  parseBulkHeaders,
+  type SheetsColumnMapping,
+  type SheetsMappingSource,
+} from "@/modules/workflows/googleSheetsColumnMapping";
+import {
+  extractSampleJson,
+  getDeclaredItemFields,
+  mergeItemFields,
+  suggestFieldFromDescriptors,
+} from "@/modules/workflows/itemFieldSchema";
+import { ArrowDown, ArrowUp, Plus, RefreshCw, Trash2 } from "lucide-react";
+
+type Props = {
+  param: ParamDescriptor;
+  values: WorkflowNodeData;
+  onChange: (patch: WorkflowNodeData) => void;
+  previewContext?: FieldPreviewContext;
+};
+
+const asMappings = (raw: unknown): SheetsColumnMapping[] => {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((row) => row && typeof row === "object")
+    .map((row) => {
+      const r = row as Record<string, unknown>;
+      const sourceRaw = String(r.source || "").toLowerCase();
+      const source = (
+        ["field", "expression", "static", "blank"].includes(sourceRaw)
+          ? sourceRaw
+          : r.path
+            ? "field"
+            : r.expression
+              ? "expression"
+              : r.staticValue != null
+                ? "static"
+                : "blank"
+      ) as SheetsMappingSource;
+      return {
+        header: String(r.header || ""),
+        source,
+        path: String(r.path || ""),
+        expression: String(r.expression || ""),
+        staticValue: r.staticValue == null ? "" : String(r.staticValue),
+      };
+    });
+};
+
+export function GoogleSheetsColumnMappingField({
+  values,
+  onChange,
+  previewContext,
+}: Props) {
+  const mappings = asMappings(values.columnMappings);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkText, setBulkText] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const upstream = useMemo(() => {
+    const nodeId = previewContext?.nodeId;
+    const def = previewContext?.definition;
+    const upstreamId = def?.edges?.find((e) => e.target === nodeId)?.source;
+    const upstreamNode = upstreamId
+      ? def?.nodes?.find((n) => n.id === upstreamId)
+      : null;
+    const upstreamType = (upstreamNode?.type ||
+      upstreamNode?.data?.nodeType) as WorkflowNodeType | undefined;
+    const items =
+      (upstreamId && previewContext?.stepItems?.[upstreamId]) ||
+      previewContext?.inputItems ||
+      null;
+    return {
+      upstreamId,
+      upstreamType,
+      sample: extractSampleJson(items),
+    };
+    // refreshKey forces re-read of stepItems after Refresh Fields
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewContext, refreshKey]);
+
+  const fields = useMemo(() => {
+    const declared = getDeclaredItemFields(upstream.upstreamType);
+    const savedPaths = mappings
+      .filter((m) => (m.source || "field") === "field")
+      .map((m) => String(m.path || "").trim())
+      .filter(Boolean);
+    return mergeItemFields({
+      declared,
+      sample: upstream.sample,
+      savedPaths,
+    });
+  }, [upstream.upstreamType, upstream.sample, mappings]);
+
+  const headers = mappings.map((m) => m.header);
+  const duplicates = findDuplicateHeaders(headers);
+
+  const patch = (partial: Partial<WorkflowNodeData>) =>
+    onChange({ ...values, ...partial });
+
+  const setMappings = (next: SheetsColumnMapping[]) =>
+    patch({ columnMappings: next });
+
+  const updateRow = (index: number, partial: Partial<SheetsColumnMapping>) => {
+    setMappings(
+      mappings.map((row, i) => (i === index ? { ...row, ...partial } : row))
+    );
+  };
+
+  const moveRow = (index: number, delta: number) => {
+    const target = index + delta;
+    if (target < 0 || target >= mappings.length) return;
+    const next = [...mappings];
+    const [row] = next.splice(index, 1);
+    next.splice(target, 0, row!);
+    setMappings(next);
+  };
+
+  const applyBulk = () => {
+    const parsed = parseBulkHeaders(bulkText);
+    if (!parsed.length) return;
+    const existingKeys = new Set(
+      mappings.map((m) => String(m.header || "").trim().toLowerCase())
+    );
+    const additions = mappingsFromHeaders(
+      parsed.filter((h) => !existingKeys.has(h.toLowerCase()))
+    );
+    setMappings([...mappings, ...additions]);
+    setBulkText("");
+    setBulkOpen(false);
+  };
+
+  const suggestAll = () => {
+    const next = mappings.map((row) => {
+      const header = String(row.header || "").trim();
+      if (!header) return row;
+      const source = row.source || (row.path ? "field" : "blank");
+      if (source !== "field" && source !== "blank") return row;
+      if (row.path && String(row.path).trim()) return row;
+      const suggested = suggestFieldFromDescriptors(header, fields);
+      if (!suggested) return row;
+      return { ...row, source: "field" as const, path: suggested };
+    });
+    patch({ mappingMode: "automatic", columnMappings: next });
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <Label className="text-xs">Columns & mapping</Label>
+          <p className="text-[10px] text-muted-foreground">
+            {mappings.length} column{mappings.length === 1 ? "" : "s"}
+            {duplicates.length
+              ? ` · duplicate header(s): ${duplicates.join(", ")}`
+              : ""}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 text-[10px]"
+            onClick={() => setBulkOpen((v) => !v)}
+          >
+            Bulk paste headers
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 gap-1 text-[10px]"
+            onClick={() => setRefreshKey((k) => k + 1)}
+            title="Refresh declared + runtime fields"
+          >
+            <RefreshCw className="h-3 w-3" />
+            Refresh Fields
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 text-[10px]"
+            onClick={suggestAll}
+            disabled={!fields.length}
+          >
+            Suggest fields
+          </Button>
+        </div>
+      </div>
+
+      {bulkOpen ? (
+        <div className="space-y-2 rounded-md border border-border/60 p-2">
+          <Label className="text-[10px] text-muted-foreground">
+            Paste headers separated by commas, newlines, or tabs
+          </Label>
+          <textarea
+            className="min-h-[72px] w-full rounded-md border bg-background p-2 text-xs"
+            value={bulkText}
+            onChange={(e) => setBulkText(e.target.value)}
+            placeholder={"Lead Name, Designation, Company Name\nWork Email"}
+          />
+          <Button
+            type="button"
+            size="sm"
+            className="h-7 text-[10px]"
+            onClick={applyBulk}
+          >
+            Add headers
+          </Button>
+        </div>
+      ) : null}
+
+      {headers.filter(Boolean).length > 0 ? (
+        <p className="truncate text-[10px] text-muted-foreground" title={headers.filter(Boolean).join(" · ")}>
+          Header preview ({headers.filter(Boolean).length}):{" "}
+          {headers.filter(Boolean).join(" · ")}
+        </p>
+      ) : null}
+
+      {!fields.length ? (
+        <p className="text-[10px] text-muted-foreground">
+          No upstream declared schema or execution sample yet. Connect an
+          upstream node, or enter field paths manually. Declared LinkedIn fields
+          appear before execution when LinkedIn Lead Discovery is connected.
+        </p>
+      ) : (
+        <p className="text-[10px] text-muted-foreground">
+          {fields.filter((f) => f.origin !== "runtime").length} declared
+          {" · "}
+          {fields.filter((f) => f.origin === "runtime" || f.origin === "both").length}{" "}
+          runtime
+          {upstream.upstreamType ? ` · from ${upstream.upstreamType}` : ""}
+        </p>
+      )}
+
+      <div className="space-y-1.5">
+        {mappings.map((row, index) => {
+          const source = row.source || "field";
+          return (
+            <div
+              key={`col-${index}`}
+              className="rounded-md border border-border/60 px-1.5 py-1.5"
+            >
+              <div className="flex items-center gap-1">
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-6"
+                    onClick={() => moveRow(index, -1)}
+                    disabled={index === 0}
+                    title="Move up"
+                  >
+                    <ArrowUp className="h-3 w-3" />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-6"
+                    onClick={() => moveRow(index, 1)}
+                    disabled={index === mappings.length - 1}
+                    title="Move down"
+                  >
+                    <ArrowDown className="h-3 w-3" />
+                  </Button>
+                </div>
+
+                <div className="flex min-w-0 flex-1 items-center gap-1">
+                  <div className="min-w-0 basis-[65%]">
+                    <Input
+                      className="h-8 text-xs"
+                      value={row.header}
+                      placeholder="Sheet header"
+                      title={row.header || "Sheet header"}
+                      onChange={(e) =>
+                        updateRow(index, { header: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="min-w-0 basis-[35%]">
+                    {source === "field" ? (
+                      <ItemFieldSelector
+                        value={row.path || ""}
+                        fields={fields}
+                        onChange={(path) =>
+                          updateRow(index, { path, source: "field" })
+                        }
+                      />
+                    ) : source === "expression" ? (
+                      <ExpressionField
+                        value={row.expression || ""}
+                        onChange={(expression) =>
+                          updateRow(index, {
+                            expression,
+                            source: "expression",
+                          })
+                        }
+                        placeholder="{{…}}"
+                        expressionContext={previewContext}
+                      />
+                    ) : source === "static" ? (
+                      <Input
+                        className="h-8 text-xs"
+                        value={row.staticValue || ""}
+                        title={row.staticValue || "Static value"}
+                        onChange={(e) =>
+                          updateRow(index, {
+                            staticValue: e.target.value,
+                            source: "static",
+                          })
+                        }
+                        placeholder="Static value"
+                      />
+                    ) : (
+                      <div className="flex h-8 items-center px-1 text-[10px] text-muted-foreground">
+                        Leave blank
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <Select
+                  value={source}
+                  onValueChange={(v) =>
+                    updateRow(index, { source: v as SheetsMappingSource })
+                  }
+                >
+                  <SelectTrigger className="h-8 w-[7.25rem] shrink-0 text-[10px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="field">Item field</SelectItem>
+                    <SelectItem value="expression">Expression</SelectItem>
+                    <SelectItem value="static">Static</SelectItem>
+                    <SelectItem value="blank">Blank</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7 shrink-0"
+                  onClick={() =>
+                    setMappings(mappings.filter((_, i) => i !== index))
+                  }
+                  title="Remove column"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-8 gap-1 text-xs"
+        onClick={() =>
+          setMappings([
+            ...mappings,
+            {
+              header: "",
+              source: "blank",
+              path: "",
+              expression: "",
+              staticValue: "",
+            },
+          ])
+        }
+      >
+        <Plus className="h-3 w-3" />
+        Add column
+      </Button>
+
+      <div className="space-y-2 rounded-md border border-dashed border-border/60 p-2">
+        <label className="flex items-center gap-2 text-[11px]">
+          <input
+            type="checkbox"
+            checked={values.autoCreateHeaders !== false}
+            onChange={(e) => patch({ autoCreateHeaders: e.target.checked })}
+          />
+          Automatically create headers if missing
+        </label>
+        <label className="flex items-center gap-2 text-[11px]">
+          <input
+            type="checkbox"
+            checked={values.addMissingColumns === true}
+            onChange={(e) => patch({ addMissingColumns: e.target.checked })}
+          />
+          Add missing columns automatically
+        </label>
+        <label className="flex items-center gap-2 text-[11px]">
+          <input
+            type="checkbox"
+            checked={values.overwriteEmptyOnUpdate === true}
+            onChange={(e) =>
+              patch({ overwriteEmptyOnUpdate: e.target.checked })
+            }
+          />
+          On update, overwrite existing cells with empty values
+        </label>
+      </div>
+    </div>
+  );
+}

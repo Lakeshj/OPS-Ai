@@ -10,6 +10,7 @@
  */
 
 import type { WorkflowNodeType } from "./types";
+import { LINKEDIN_LEAD_ITEM_FIELDS } from "./linkedinLeadItemFields";
 
 // ---------------------------------------------------------------------------
 // Ports
@@ -171,7 +172,8 @@ export type ParamCustomRenderer =
   | "facebookPagePostPicker"
   | "linkedinLeadDiscoveryFields"
   | "metaLeadDiscoveryFields"
-  | "xLeadDiscoveryFields";
+  | "xLeadDiscoveryFields"
+  | "googleSheetsColumnMapping";
 
 export interface DisplayOptions {
   show?: Record<string, Array<string | number | boolean>>;
@@ -254,6 +256,19 @@ export interface NodeContract {
   params: ParamDescriptor[];
   /** Static output keys for triggers (shown before any run) */
   outputSchema?: Record<string, string>;
+  /**
+   * Declared item JSON fields for mapping UIs (available before execution).
+   * Universal — used by Google Sheets and future enrichment/automation nodes.
+   */
+  itemOutputFields?: Array<{
+    path: string;
+    label: string;
+    type?: string;
+    description?: string;
+    optional?: boolean;
+    aliases?: string[];
+    group?: string;
+  }>;
   dirtyTriggers: DirtyTrigger[];
   edgeCases: string[];
   /** Dynamic output ports resolved from node data (e.g. Switch rules). */
@@ -2241,6 +2256,7 @@ export const NODE_CONTRACTS: Record<WorkflowNodeType, NodeContract> = {
     capabilities: CAP_ACTION,
     isSideEffecting: true,
     params: [],
+    itemOutputFields: [...LINKEDIN_LEAD_ITEM_FIELDS],
     dirtyTriggers: ["params", "edges", "pin", "disabled"],
     edgeCases: [
       "Discover public LinkedIn opportunity posts by category or custom keywords",
@@ -2248,6 +2264,7 @@ export const NODE_CONTRACTS: Record<WorkflowNodeType, NodeContract> = {
       "Apify is optional (adapter boundary in M10.1; live M10.3)",
       "Independent of LinkedIn Page Native and LinkedIn Ads Native",
       "Does not qualify leads or send outreach",
+      "Additive company/contact/requirement fields may be null until enrichment",
     ],
   },
 

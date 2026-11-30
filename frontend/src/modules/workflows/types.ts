@@ -666,6 +666,20 @@ export interface WorkflowNodeData {
   documentName?: string;
   sheetName?: string;
   hasHeader?: boolean;
+  /** Google Sheets Native — universal column mapping (M10.3.18) */
+  columnMappings?: Array<{
+    header?: string;
+    source?: "field" | "expression" | "static" | "blank" | string;
+    path?: string;
+    expression?: string;
+    staticValue?: string;
+  }>;
+  mappingMode?: "automatic" | "manual" | string;
+  autoCreateHeaders?: boolean;
+  addMissingColumns?: boolean;
+  overwriteEmptyOnUpdate?: boolean;
+  matchColumn?: string;
+  columnOrder?: string[];
   rowLimit?: number;
   /** Execute Workflow */
   workflowId?: string;

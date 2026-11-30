@@ -17,6 +17,8 @@ Changed layer only.
 | Google OAuth M10.3.14 shared repair | `cd backend && node scripts/smoke-workflow-google-oauth-m10314.js` |
 | LinkedIn include/exclude M10.3.14 | `cd backend && node scripts/smoke-workflow-linkedin-lead-m10314.js` |
 | Google Sheets M10.3.16 automatic headers | `cd backend && node scripts/smoke-workflow-google-sheets-m10316.js` |
+| Google Sheets M10.3.18 custom headers & mapping | `cd backend && node scripts/smoke-workflow-google-sheets-m10318.js`; `cd frontend && npx tsx scripts/smoke-google-sheets-m10318.ts` |
+| Sheets/LinkedIn M10.3.19 field selector + LinkedIn schema | `cd backend && node scripts/smoke-workflow-linkedin-lead-m10319.js`; `cd frontend && npx tsx scripts/smoke-google-sheets-m10319.ts` |
 | Schedule Trigger M10.3.17 date/time UX | `cd backend && node scripts/smoke-workflow-schedule-m10317.js`; `cd frontend && npx tsx scripts/smoke-schedule-m10317.ts` |
 | GSC MCP plugin | `cd plugins/gsc-mcp && npm test` (or `cd backend && npm run test:gsc-mcp`) |
 | GA4 MCP plugin | `cd backend && npm run test:ga4-mcp` |
