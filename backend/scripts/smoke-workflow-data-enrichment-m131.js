@@ -56,12 +56,13 @@ const fixturePath = path.join(__dirname, "fixtures/data-enrichment-m131.json");
     const native = cat.providers.find((p) => p.id === "opsai_native");
     assert.equal(native.implemented, true);
     assert.equal(apollo.implemented, true);
-    assert.equal(hunter.implemented, false);
-    assert.equal(apify.implemented, false);
+    // M13.2 enabled Apify + Hunter; M13.1 regression keeps Native/Apollo contracts.
+    assert.equal(hunter.implemented, true);
+    assert.equal(apify.implemented, true);
     assert.ok(apollo.endpoints.peopleMatch.includes("/people/match"));
     assert.ok(apollo.endpoints.organizationEnrich.includes("/organizations/enrich"));
     const hunterFind = hunter.operations.find((o) => o.id === "find_work_email");
-    assert.equal(hunterFind.supported, false);
+    assert.equal(hunterFind.supported, true);
     const nativeVerify = native.operations.find((o) => o.id === "verify_work_email");
     assert.equal(nativeVerify.supported, false);
   });
@@ -174,9 +175,11 @@ const fixturePath = path.join(__dirname, "fixtures/data-enrichment-m131.json");
     assert.equal(mapped.patch["contact.workEmail"], undefined);
   });
 
-  await check("M131-8 Hunter/Apify operations stay gated", () => {
-    assert.equal(providerSupportsOperation("hunter", "find_work_email").supported, false);
-    assert.equal(providerSupportsOperation("apify", "enrich_person").supported, false);
+  await check("M131-8 Native email ops stay unsupported; Apify/Hunter enabled (M13.2)", () => {
+    assert.equal(providerSupportsOperation("opsai_native", "find_work_email").supported, false);
+    assert.equal(providerSupportsOperation("hunter", "find_work_email").supported, true);
+    assert.equal(providerSupportsOperation("apify", "enrich_person").supported, true);
+    assert.equal(providerSupportsOperation("apify", "find_work_email").supported, false);
   });
 
   await check("M131-9 Node sanitize strips secrets + executor offline", async () => {

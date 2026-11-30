@@ -1,24 +1,536 @@
 /**
- * Apify enrichment adapter — capability-gated (M13.1).
- * scrapeforge profile-detail can supply headline/location/company but uses
- * separate pay-per-event pricing from post-search. Not enabled for live runs yet.
+ * Apify enrichment adapter (M13.2).
+ * Profile: scrapeforge/linkedin-all-in-one mode=profile-detail (verified build 1.0.33).
+ * Company: andrew_babo/linkedin-company (no cookies). scrapeforge company-posts ≠ enrichment.
  */
 
 const AppError = require("../../../utils/AppError");
-const { PROVIDERS } = require("../constants");
+const { PROFILE_ACTOR, COMPANY_ACTOR } = require("../apifyActors");
+const { runEnrichmentActor } = require("../apifyRunner");
+const {
+  getCachedDurable,
+  setCachedDurable,
+} = require("../durableCache");
+const {
+  personLookupAllowed,
+  companyLookupAllowed,
+  isPersonLinkedIn,
+  isCompanyLinkedIn,
+  asString,
+} = require("../identity");
+const {
+  fetchUsageStatus,
+  assertBillingModeAllowed,
+} = require("../../linkedinLeadDiscovery/apify/usage");
+const { createApifyClient, extractToken } = require("../apifyRunner");
 
-const enrichApify = async () => {
-  throw new AppError(
-    PROVIDERS.apify.note,
-    400,
-    "DATA_ENRICHMENT_APIFY_NOT_ENABLED"
+const normalizeLocation = (loc) => {
+  if (loc == null) return null;
+  if (typeof loc === "string") return asString(loc);
+  if (typeof loc === "object") {
+    return asString(
+      loc.linkedinText ||
+        loc.text ||
+        loc.name ||
+        [loc.city, loc.country].filter(Boolean).join(", ")
+    );
+  }
+  return null;
+};
+
+/**
+ * Prefer current employment over previous experience entries.
+ */
+const pickCurrentCompany = (profile) => {
+  const positions = Array.isArray(profile?.currentPosition)
+    ? profile.currentPosition
+    : Array.isArray(profile?.currentPositions)
+      ? profile.currentPositions
+      : [];
+  if (positions.length) {
+    const cur = positions[0];
+    return {
+      companyName: asString(cur.companyName || cur.company || cur.name),
+      companyUrl: asString(cur.companyUrl || cur.companyLinkedInUrl || cur.url),
+      title: asString(cur.title || cur.position),
+    };
+  }
+  const experience = Array.isArray(profile?.experience) ? profile.experience : [];
+  const current = experience.find(
+    (e) => e && (e.current === true || e.isCurrent === true || !e.endDate)
   );
+  if (current) {
+    return {
+      companyName: asString(
+        current.companyName || current.company || current.organizationName
+      ),
+      companyUrl: asString(current.companyUrl || current.companyLinkedInUrl),
+      title: asString(current.title || current.position),
+    };
+  }
+  return { companyName: null, companyUrl: null, title: null };
+};
+
+const mapProfile = (profile, requestedUrl) => {
+  if (!profile || typeof profile !== "object") return { patch: {}, fieldMeta: {} };
+  if (profile.source && profile.source !== "profile-detail") {
+    // Ignore non-profile rows if mixed.
+    if (!profile.headline && !profile.publicIdentifier && !profile.profileId) {
+      return { patch: {}, fieldMeta: {} };
+    }
+  }
+  const retrievedAt = new Date().toISOString();
+  const profileUrl = asString(
+    profile.url || profile.linkedinUrl || profile.profileUrl || requestedUrl
+  );
+  // Identity check: must match requested /in/ URL when provided.
+  if (
+    requestedUrl &&
+    isPersonLinkedIn(requestedUrl) &&
+    profileUrl &&
+    isPersonLinkedIn(profileUrl)
+  ) {
+    const reqId = requestedUrl.replace(/\/$/, "").toLowerCase();
+    const gotId = profileUrl.replace(/\/$/, "").toLowerCase();
+    if (!gotId.includes(reqId.split("/in/")[1]?.split(/[?#]/)[0] || "___")) {
+      // Soft check via publicIdentifier
+      const pub = asString(profile.publicIdentifier);
+      if (pub && !reqId.includes(pub.toLowerCase())) {
+        return {
+          patch: {},
+          fieldMeta: {},
+          status: "identity_mismatch",
+        };
+      }
+    }
+  }
+
+  const current = pickCurrentCompany(profile);
+  const patch = {};
+  const fieldMeta = {};
+  const mark = (path, value, extra = {}) => {
+    if (value == null || value === "") return;
+    patch[path] = value;
+    fieldMeta[path] = {
+      provider: "apify",
+      sourceReference: `apify:profile-detail:${profile.profileId || profileUrl || "row"}`,
+      retrievedAt,
+      matchConfidence: "high",
+      verificationStatus: "unverified",
+      valueKind: "confirmed",
+      actorId: PROFILE_ACTOR.id,
+      ...extra,
+    };
+  };
+
+  mark("author.name", asString(profile.name || profile.fullName));
+  mark("author.headline", asString(profile.headline || current.title));
+  mark("author.profileUrl", profileUrl);
+  mark("author.company", current.companyName);
+  mark("author.location", normalizeLocation(profile.location));
+  if (current.companyUrl && isCompanyLinkedIn(current.companyUrl)) {
+    mark("company.linkedinUrl", current.companyUrl);
+  }
+
+  return { patch, fieldMeta, status: "matched", profile };
+};
+
+const mapCompany = (row) => {
+  if (!row || typeof row !== "object") return { patch: {}, fieldMeta: {} };
+  const retrievedAt = new Date().toISOString();
+  const patch = {};
+  const fieldMeta = {};
+  const mark = (path, value, extra = {}) => {
+    if (value == null || value === "") return;
+    patch[path] = value;
+    fieldMeta[path] = {
+      provider: "apify",
+      sourceReference: `apify:company:${row.linkedinUrl || row.universalName || row.name || "row"}`,
+      retrievedAt,
+      matchConfidence: "high",
+      verificationStatus: "unverified",
+      valueKind: "confirmed",
+      actorId: COMPANY_ACTOR.id,
+      ...extra,
+    };
+  };
+
+  mark("author.company", asString(row.name));
+  mark("company.website", asString(row.website || row.websiteUrl));
+  mark(
+    "company.linkedinUrl",
+    asString(row.linkedinUrl || row.url)
+  );
+  const industry = Array.isArray(row.industries)
+    ? row.industries.filter(Boolean).join(", ")
+    : row.industry;
+  mark("company.industry", asString(industry));
+  mark(
+    "company.employeeSize",
+    asString(
+      row.employeeCount != null
+        ? String(row.employeeCount)
+        : row.employeeCountRange || row.staffCount
+    )
+  );
+  const founded =
+    row.foundedOn?.year ||
+    row.foundedYear ||
+    (typeof row.foundedOn === "number" ? row.foundedOn : null);
+  mark("company.foundedYear", asString(founded));
+  mark(
+    "company.description",
+    asString(row.description || row.tagline || row.about)
+  );
+  // Public business phone only when genuinely present (often absent for logged-out pages).
+  mark("contact.phone", asString(row.phone || row.companyPhone));
+  // Funding / raised capital ≠ annual turnover. Only map genuine revenue/turnover fields.
+  const genuineTurnover = asString(
+    row.annualTurnover ||
+      row.annualRevenue ||
+      row.annual_revenue ||
+      row.revenue ||
+      row.turnover ||
+      row.companyTurnover ||
+      (typeof row.financials === "object"
+        ? row.financials.annualRevenue ||
+          row.financials.annualTurnover ||
+          row.financials.revenue
+        : null)
+  );
+  if (genuineTurnover) {
+    mark("company.annualTurnover", genuineTurnover, {
+      valueKind: "confirmed",
+      note: "Mapped from provider revenue/turnover field — not funding.",
+    });
+  }
+
+  return { patch, fieldMeta, status: "matched" };
+};
+
+const estimateProfileCharge = (depth, count = 1) => {
+  const per =
+    depth === "full"
+      ? PROFILE_ACTOR.events.profileFullUsd
+      : PROFILE_ACTOR.events.profileBasicUsd;
+  return PROFILE_ACTOR.events.actorStartUsd + per * Math.max(1, count);
+};
+
+const estimateCompanyCharge = (count = 1) =>
+  COMPANY_ACTOR.actorStartUsd +
+  COMPANY_ACTOR.approxPerCompanyUsd * Math.max(1, count);
+
+/**
+ * @returns enrichment patch result
+ */
+const enrichApify = async ({
+  identity,
+  missingFields,
+  credential,
+  workspaceId,
+  cacheTtlMs,
+  allowLive = false,
+  fetchImpl = null,
+  fixtureProfile = null,
+  fixtureCompany = null,
+  profileDepth = "basic",
+  billingMode = "free",
+  remainingChargeUsd = null,
+  signal = null,
+} = {}) => {
+  const missing = missingFields || [];
+  const depth = String(profileDepth || "basic").toLowerCase() === "full" ? "full" : "basic";
+  const needsPerson = missing.some((f) =>
+    /^(author\.(name|headline|company|location|profileUrl)|company\.linkedinUrl)$/.test(f)
+  );
+  const needsCompany = missing.some(
+    (f) =>
+      f.startsWith("company.") ||
+      f === "contact.phone" ||
+      f === "author.company"
+  );
+
+  let patch = {};
+  let fieldMeta = {};
+  let lookups = 0;
+  let estimatedChargeUsd = 0;
+  const statuses = [];
+
+  if (needsPerson) {
+    if (!personLookupAllowed(identity) || !identity.personLinkedInUrl) {
+      statuses.push({
+        kind: "person",
+        status: "unresolved",
+        reason: "linkedin_profile_url_required",
+      });
+    } else {
+      const keyParts = {
+        workspaceId,
+        provider: "apify",
+        kind: "profile",
+        identityKey: identity.personLinkedInUrl,
+        fieldsKey: `depth:${depth}`,
+      };
+      const cached = await getCachedDurable(keyParts);
+      let profile = cached;
+      if (!profile && fixtureProfile) {
+        profile = fixtureProfile;
+        await setCachedDurable(keyParts, profile, cacheTtlMs);
+      } else if (!profile && allowLive) {
+        const charge = estimateProfileCharge(depth, 1);
+        if (
+          remainingChargeUsd != null &&
+          Number.isFinite(remainingChargeUsd) &&
+          remainingChargeUsd < charge
+        ) {
+          statuses.push({
+            kind: "person",
+            status: "skipped",
+            reason: "apify_budget_exhausted",
+          });
+        } else {
+          lookups += 1;
+          estimatedChargeUsd += charge;
+          const collected = await runEnrichmentActor({
+            credential,
+            actorId: PROFILE_ACTOR.id,
+            input: {
+              mode: PROFILE_ACTOR.modes.profileDetail,
+              profileUrls: [identity.personLinkedInUrl],
+              profileDepth: depth,
+              maxPosts: 1,
+            },
+            maxItems: 3,
+            maxTotalChargeUsd: remainingChargeUsd != null ? remainingChargeUsd : charge * 2,
+            memoryMbytes: 1024,
+            fetchImpl,
+            signal,
+          });
+          profile =
+            (collected.items || []).find(
+              (r) =>
+                r &&
+                (r.source === "profile-detail" ||
+                  r.headline != null ||
+                  r.publicIdentifier ||
+                  r.profileId)
+            ) || collected.items?.[0] || null;
+          if (profile) await setCachedDurable(keyParts, profile, cacheTtlMs);
+        }
+      } else if (!profile && !allowLive) {
+        statuses.push({
+          kind: "person",
+          status: "skipped",
+          reason: "live_apify_disabled",
+        });
+      }
+
+      if (profile) {
+        const mapped = mapProfile(profile, identity.personLinkedInUrl);
+        if (mapped.status === "identity_mismatch") {
+          statuses.push({ kind: "person", status: "unmatched", reason: "identity_mismatch" });
+        } else {
+          patch = { ...patch, ...mapped.patch };
+          fieldMeta = { ...fieldMeta, ...mapped.fieldMeta };
+          statuses.push({ kind: "person", status: mapped.status || "matched" });
+        }
+      } else if (!statuses.some((s) => s.kind === "person")) {
+        statuses.push({ kind: "person", status: "unmatched" });
+      }
+    }
+  }
+
+  const stillNeedCompany = missing.filter(
+    (f) =>
+      (f.startsWith("company.") || f === "contact.phone" || f === "author.company") &&
+      patch[f] == null
+  );
+  if (stillNeedCompany.length && needsCompany) {
+    if (!COMPANY_ACTOR.implemented) {
+      statuses.push({
+        kind: "company",
+        status: "gated",
+        reason: "company_actor_not_verified",
+      });
+    } else if (!companyLookupAllowed(identity) && !identity.companyLinkedInUrl && !identity.domain) {
+      statuses.push({
+        kind: "company",
+        status: "unresolved",
+        reason: "company_url_or_domain_required",
+      });
+    } else {
+      const identityKey =
+        identity.companyLinkedInUrl ||
+        identity.domain ||
+        identity.companyWebsite ||
+        "";
+      const keyParts = {
+        workspaceId,
+        provider: "apify",
+        kind: "company",
+        identityKey,
+        fieldsKey: "firmographics",
+      };
+      const cached = await getCachedDurable(keyParts);
+      let company = cached;
+      if (!company && fixtureCompany) {
+        company = fixtureCompany;
+        await setCachedDurable(keyParts, company, cacheTtlMs);
+      } else if (!company && allowLive) {
+        const charge = estimateCompanyCharge(1);
+        if (
+          remainingChargeUsd != null &&
+          Number.isFinite(remainingChargeUsd) &&
+          remainingChargeUsd - estimatedChargeUsd < charge
+        ) {
+          statuses.push({
+            kind: "company",
+            status: "skipped",
+            reason: "apify_budget_exhausted",
+          });
+        } else {
+          lookups += 1;
+          estimatedChargeUsd += charge;
+          const companies = [];
+          if (identity.companyLinkedInUrl) companies.push(identity.companyLinkedInUrl);
+          else if (identity.domain) companies.push(identity.domain);
+          else if (identity.companyWebsite) companies.push(identity.companyWebsite);
+          const collected = await runEnrichmentActor({
+            credential,
+            actorId: COMPANY_ACTOR.id,
+            input: {
+              companies,
+              maxItems: 1,
+              speedMode: "turbo",
+            },
+            maxItems: 3,
+            maxTotalChargeUsd:
+              remainingChargeUsd != null
+                ? Math.max(0, remainingChargeUsd - estimatedChargeUsd + charge)
+                : charge * 3,
+            memoryMbytes: 1024,
+            fetchImpl,
+            signal,
+          });
+          company = collected.items?.[0] || null;
+          if (company) await setCachedDurable(keyParts, company, cacheTtlMs);
+        }
+      } else if (!company && !allowLive) {
+        statuses.push({
+          kind: "company",
+          status: "skipped",
+          reason: "live_apify_disabled",
+        });
+      }
+
+      if (company) {
+        const mapped = mapCompany(company);
+        for (const [k, v] of Object.entries(mapped.patch)) {
+          if (patch[k] == null) patch[k] = v;
+        }
+        for (const [k, v] of Object.entries(mapped.fieldMeta)) {
+          if (fieldMeta[k] == null) fieldMeta[k] = v;
+        }
+        statuses.push({ kind: "company", status: "matched" });
+      } else if (!statuses.some((s) => s.kind === "company")) {
+        statuses.push({ kind: "company", status: "unmatched" });
+      }
+    }
+  }
+
+  return {
+    patch,
+    fieldMeta,
+    lookups,
+    estimatedChargeUsd,
+    provider: "apify",
+    statuses,
+    billingMode,
+  };
+};
+
+const getApifyEnrichmentUsage = async ({
+  credential,
+  forceRefresh = false,
+  fetchImpl = null,
+} = {}) => {
+  const token = extractToken(credential);
+  if (!token) {
+    return {
+      available: false,
+      connected: false,
+      reason: "Select an Apify credential to load usage.",
+      free: null,
+      paid: null,
+      sharedAllowance: true,
+      actors: { profile: PROFILE_ACTOR, company: COMPANY_ACTOR },
+    };
+  }
+  const client = createApifyClient({
+    token,
+    fetchImpl: fetchImpl || fetch,
+    actorId: PROFILE_ACTOR.id,
+  });
+  const usage = await fetchUsageStatus(client, {
+    forceRefresh,
+    cacheKey: credential?.id || "enrichment-apify",
+  });
+  return {
+    ...usage,
+    sharedAllowance: true,
+    actors: {
+      profile: {
+        id: PROFILE_ACTOR.id,
+        url: PROFILE_ACTOR.url,
+        build: PROFILE_ACTOR.verifiedBuild,
+        pricing: PROFILE_ACTOR.events,
+        pricingModel: PROFILE_ACTOR.pricingModel,
+      },
+      company: {
+        id: COMPANY_ACTOR.id,
+        url: COMPANY_ACTOR.url,
+        build: COMPANY_ACTOR.verifiedBuild,
+        approxPerCompanyUsd: COMPANY_ACTOR.approxPerCompanyUsd,
+        pricingModel: COMPANY_ACTOR.pricingModel,
+        note: COMPANY_ACTOR.note,
+      },
+    },
+    note:
+      "Shared monthly Apify allowance with LinkedIn, Meta and X Lead Discovery. Profile-basic $0.003, profile-full $0.005, plus actor-start.",
+  };
+};
+
+const prepareApifyEntitlement = async ({
+  credential,
+  billingMode = "free",
+  fetchImpl = null,
+}) => {
+  const usage = await getApifyEnrichmentUsage({
+    credential,
+    forceRefresh: true,
+    fetchImpl,
+  });
+  const gate = assertBillingModeAllowed(usage, billingMode);
+  return { usage, gate };
 };
 
 module.exports = {
   enrichApify,
+  mapProfile,
+  mapCompany,
+  pickCurrentCompany,
+  estimateProfileCharge,
+  estimateCompanyCharge,
+  getApifyEnrichmentUsage,
+  prepareApifyEntitlement,
+  extractToken,
+  PROFILE_ACTOR,
+  COMPANY_ACTOR,
   capability: {
-    implemented: false,
-    ...PROVIDERS.apify,
+    implemented: true,
+    profile: true,
+    company: COMPANY_ACTOR.implemented,
+    PROFILE_ACTOR,
+    COMPANY_ACTOR,
   },
 };

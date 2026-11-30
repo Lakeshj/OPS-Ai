@@ -614,6 +614,8 @@ export interface WorkflowNodeData {
   cacheTtlHours?: number;
   apolloCredentialId?: string;
   hunterCredentialId?: string;
+  /** Apify profile-detail depth: basic (default) | full */
+  profileDepth?: string;
   contentType?: string;
   authorTitle?: string;
   mediaId?: string;

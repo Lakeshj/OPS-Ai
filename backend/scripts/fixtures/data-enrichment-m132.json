@@ -1,0 +1,92 @@
+{
+  "description": "M13.2 offline fixtures — Apify profile/company + Hunter finder/verifier",
+  "leads": [
+    {
+      "sourcePostId": "urn:li:activity:m132-1",
+      "sourcePostUrl": "https://www.linkedin.com/posts/neha_need-seo",
+      "sourcePlatform": "linkedin",
+      "content": "Looking for SEO agency. Budget is ₹15,000/month retainer.",
+      "publishedAt": "2026-11-29T10:00:00.000Z",
+      "author": {
+        "name": "Neha Kapoor",
+        "headline": null,
+        "profileUrl": "https://www.linkedin.com/in/neha-kapoor",
+        "company": null,
+        "location": null
+      },
+      "company": null,
+      "contact": null
+    },
+    {
+      "sourcePostId": "urn:li:activity:m132-company",
+      "sourcePostUrl": "https://www.linkedin.com/posts/brightcart_hire",
+      "sourcePlatform": "linkedin",
+      "content": "Hiring digital marketing partner.",
+      "author": {
+        "name": "Ops Lead",
+        "profileUrl": "https://www.linkedin.com/in/ops-lead-bc",
+        "company": "BrightCart",
+        "headline": "Ops @ BrightCart"
+      },
+      "company": {
+        "linkedinUrl": "https://www.linkedin.com/company/brightcart",
+        "website": null
+      }
+    }
+  ],
+  "apifyProfile": {
+    "source": "profile-detail",
+    "profileId": "ACoAAA_neha",
+    "publicIdentifier": "neha-kapoor",
+    "url": "https://www.linkedin.com/in/neha-kapoor",
+    "name": "Neha Kapoor",
+    "headline": "VP Marketing at BrightCart",
+    "location": { "linkedinText": "Mumbai, India" },
+    "currentPosition": [
+      {
+        "title": "VP Marketing",
+        "companyName": "BrightCart",
+        "companyUrl": "https://www.linkedin.com/company/brightcart",
+        "current": true
+      }
+    ],
+    "experience": [
+      {
+        "title": "Marketing Manager",
+        "companyName": "OldCo",
+        "endDate": { "year": 2020 }
+      }
+    ]
+  },
+  "apifyCompany": {
+    "name": "BrightCart",
+    "website": "https://brightcart.example",
+    "linkedinUrl": "https://www.linkedin.com/company/brightcart",
+    "industries": ["Retail", "E-commerce"],
+    "employeeCount": 120,
+    "foundedOn": { "year": 2018 },
+    "description": "D2C retail brand",
+    "phone": null,
+    "fundingData": {
+      "totalRaisedPrinted": "$10M"
+    }
+  },
+  "hunterFinder": {
+    "email": "neha@brightcart.example",
+    "score": 92,
+    "first_name": "Neha",
+    "last_name": "Kapoor",
+    "domain": "brightcart.example",
+    "verification": {
+      "date": "2026-11-29",
+      "status": "valid"
+    },
+    "sources": [{ "domain": "brightcart.example", "uri": "https://brightcart.example/team" }]
+  },
+  "hunterVerifier": {
+    "status": "valid",
+    "result": "deliverable",
+    "score": 95,
+    "email": "neha@brightcart.example"
+  }
+}

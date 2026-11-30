@@ -136,20 +136,43 @@ const ALL_FIELD_IDS = Object.freeze([
   ...ENRICHMENT_FIELDS.requirement.map((f) => f.id),
 ]);
 
+/**
+ * Provider priority (M13.2.1):
+ * 1. opsai_native — free local (default)
+ * 2. apify — primary external
+ * 3. apollo / hunter — optional paid alternatives (retained until live/commercial decision)
+ * Never auto-switch between providers.
+ */
 const PROVIDERS = Object.freeze({
   opsai_native: Object.freeze({
     id: "opsai_native",
     label: "OpsAi Native",
+    role: "default_free",
+    priority: 1,
     implemented: true,
     credentialType: null,
-    note: "No external enrichment cost. Uses structured input and requirement text only.",
+    pricingModel: "free_local",
+    note: "Default. Free local extraction from structured input and requirement text. No external credits.",
+  }),
+  apify: Object.freeze({
+    id: "apify",
+    label: "Apify",
+    role: "primary_external",
+    priority: 2,
+    implemented: true,
+    credentialType: "apify",
+    pricingModel: "pay_per_event_shared_allowance",
+    note: "Primary external enrichment. Profile: scrapeforge profile-detail (basic $0.003 / full $0.005 + start, verified). Company: andrew_babo/linkedin-company (approx per-result; Actor API omitted fixed list prices). Shares monthly Apify allowance with LinkedIn/Meta/X discovery. No LinkedIn cookies.",
   }),
   apollo: Object.freeze({
     id: "apollo",
     label: "Apollo.ai",
+    role: "optional_premium",
+    priority: 3,
     implemented: true,
     credentialType: "apollo",
-    note: "People + Organization Enrichment. Credits charged by Apollo when data is returned. Personal email and mobile reveal disabled by default.",
+    pricingModel: "provider_credits",
+    note: "Optional premium. People + Organization Enrichment. Credits charged by Apollo when data is returned — exact per-field cost depends on your Apollo plan (not compared here). Personal email and mobile reveal disabled by default.",
     endpoints: Object.freeze({
       peopleMatch: "https://api.apollo.io/api/v1/people/match",
       peopleBulkMatch: "https://api.apollo.io/api/v1/people/bulk_match",
@@ -159,21 +182,25 @@ const PROVIDERS = Object.freeze({
       usage: "https://api.apollo.io/api/v1/usage_stats/api_usage_stats",
     }),
   }),
-  apify: Object.freeze({
-    id: "apify",
-    label: "Apify",
-    implemented: false,
-    credentialType: "apify",
-    note: "Profile/company Actors (e.g. scrapeforge profile-detail) use separate pay-per-event pricing from post-search. Capability-gated until an approved Actor contract is enabled.",
-  }),
   hunter: Object.freeze({
     id: "hunter",
     label: "Hunter.io",
-    implemented: false,
+    role: "optional_email",
+    priority: 4,
+    implemented: true,
     credentialType: "hunter",
-    note: "Professional email finder/verifier. Credential type registered; live adapter capability-gated pending approved live verification.",
+    pricingModel: "provider_credits",
+    note: "Optional professional email. Finder (GET /v2/email-finder) and verifier (GET /v2/email-verifier). Uses Hunter search/verification credits per your plan. Never invents addresses as confirmed.",
   }),
 });
+
+/** Display order for catalog / inspector (Native → Apify → optional). */
+const PROVIDER_ORDER = Object.freeze([
+  "opsai_native",
+  "apify",
+  "apollo",
+  "hunter",
+]);
 
 const DEFAULT_INPUT_MAP = Object.freeze({
   fullName: "author.name",
@@ -191,5 +218,6 @@ module.exports = {
   ENRICHMENT_FIELDS,
   ALL_FIELD_IDS,
   PROVIDERS,
+  PROVIDER_ORDER,
   DEFAULT_INPUT_MAP,
 };

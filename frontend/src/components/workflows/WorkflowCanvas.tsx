@@ -777,6 +777,8 @@ const defaultDataForType = (
         maxLeads: 25,
         maxExternalLookups: 50,
         cacheTtlHours: 168,
+        profileDepth: "basic",
+        apifyBillingMode: "free",
         apolloCredentialId: "",
         hunterCredentialId: "",
         apifyCredentialId: "",

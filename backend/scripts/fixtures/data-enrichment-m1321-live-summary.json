@@ -1,0 +1,23 @@
+{
+  "at": "2026-11-30T12:35:10.495Z",
+  "mode": "connectivity-only",
+  "approved": false,
+  "results": [
+    {
+      "provider": "opsai_native",
+      "status": "PASS"
+    },
+    {
+      "provider": "apify",
+      "status": "NOT TESTED"
+    },
+    {
+      "provider": "apollo",
+      "status": "NOT TESTED"
+    },
+    {
+      "provider": "hunter",
+      "status": "NOT TESTED"
+    }
+  ]
+}

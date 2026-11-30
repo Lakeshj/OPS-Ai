@@ -21,6 +21,8 @@ Changed layer only.
 | Sheets/LinkedIn M10.3.19 field selector + LinkedIn schema | `cd backend && node scripts/smoke-workflow-linkedin-lead-m10319.js`; `cd frontend && npx tsx scripts/smoke-google-sheets-m10319.ts` |
 | LinkedIn Lead M10.3.20 completeness + extraction quality | `cd backend && node scripts/smoke-workflow-linkedin-lead-m10320.js` (offline fixtures; no live Apify) |
 | Data Enrichment M13.1 Native | `cd backend && node scripts/smoke-workflow-data-enrichment-m131.js` (offline fixtures; no live Apollo/Hunter/Apify) |
+| Data Enrichment M13.2 Apify/Hunter | `cd backend && node scripts/smoke-workflow-data-enrichment-m132.js` (offline fixtures; no live Apify/Hunter charges) |
+| Data Enrichment M13.2.1 retention/turnover/live-ready | `cd backend && node scripts/smoke-workflow-data-enrichment-m1321.js` (offline). Live connectivity: `node scripts/diagnose-data-enrichment-m1321-live.js`. Billable one-lead: `ENRICHMENT_LIVE_APPROVED=1 node scripts/diagnose-data-enrichment-m1321-live.js --enrich=<native\|apify-profile\|apify-company\|apollo\|hunter-find\|hunter-verify>` |
 | Schedule Trigger M10.3.17 date/time UX | `cd backend && node scripts/smoke-workflow-schedule-m10317.js`; `cd frontend && npx tsx scripts/smoke-schedule-m10317.ts` |
 | GSC MCP plugin | `cd plugins/gsc-mcp && npm test` (or `cd backend && npm run test:gsc-mcp`) |
 | GA4 MCP plugin | `cd backend && npm run test:ga4-mcp` |

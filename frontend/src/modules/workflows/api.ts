@@ -683,6 +683,9 @@ export const workflowCredentialsApi = {
       providers: Array<{
         id: string;
         label: string;
+        role?: string | null;
+        priority?: number | null;
+        pricingModel?: string | null;
         implemented?: boolean;
         credentialType?: string | null;
         note?: string;
@@ -693,6 +696,12 @@ export const workflowCredentialsApi = {
           reason?: string | null;
         }>;
       }>;
+      providerPriority?: {
+        default?: string;
+        primaryExternal?: string;
+        optional?: string[];
+        autoSwitch?: boolean;
+      };
       fields?: Record<
         string,
         Array<{
@@ -701,8 +710,43 @@ export const workflowCredentialsApi = {
           group: string;
           mayConsumeCredits?: boolean;
           estimated?: boolean;
+          supported?: boolean;
+          availabilityLabel?: string;
         }>
       >;
+      fieldsByProvider?: Record<
+        string,
+        Record<
+          string,
+          Array<{
+            id: string;
+            label: string;
+            group: string;
+            mayConsumeCredits?: boolean;
+            estimated?: boolean;
+            supported?: boolean;
+            availabilityLabel?: string;
+          }>
+        >
+      >;
+      apifyActors?: {
+        profile?: {
+          id?: string;
+          url?: string;
+          build?: string;
+          pricing?: {
+            profileBasicUsd?: number;
+            profileFullUsd?: number;
+            actorStartUsd?: number;
+          };
+        };
+        company?: {
+          id?: string;
+          url?: string;
+          approxPerCompanyUsd?: number;
+          note?: string;
+        };
+      };
       notes?: string[];
       sheetsCompatPaths?: string[];
     }>("/workflows/data-enrichment/catalog", {
@@ -719,6 +763,20 @@ export const workflowCredentialsApi = {
       message?: string;
       provider?: string;
     }>("/workflows/data-enrichment/test-apollo", body, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  testDataEnrichmentHunter: (body: {
+    credentialId: string;
+    workspaceId: string;
+  }) =>
+    apiClient.post<{
+      ok: boolean;
+      code?: string;
+      message?: string;
+      provider?: string;
+      usage?: unknown;
+    }>("/workflows/data-enrichment/test-hunter", body, {
       skipUnauthorizedHandler: true,
     }),
 

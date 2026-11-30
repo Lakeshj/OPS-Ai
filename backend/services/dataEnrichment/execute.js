@@ -1,5 +1,5 @@
 /**
- * Data Enrichment batch executor (M13.1).
+ * Data Enrichment batch executor (M13.1 / M13.2).
  */
 
 const AppError = require("../../utils/AppError");
@@ -18,19 +18,12 @@ const { enrichApollo } = require("./providers/apollo");
 const { enrichApify } = require("./providers/apify");
 const { enrichHunter } = require("./providers/hunter");
 
-const asString = (v) => {
-  if (v == null) return null;
-  const t = String(v).trim();
-  return t || null;
-};
-
 const resolveMappedInput = (item, inputMap = {}) => {
   const map = { ...DEFAULT_INPUT_MAP, ...(inputMap || {}) };
   const out = {};
   for (const [key, path] of Object.entries(map)) {
     out[key] = getPath(item, path);
   }
-  // Manual / expression overrides already flattened into item when present.
   if (item?._enrichmentInput && typeof item._enrichmentInput === "object") {
     Object.assign(out, item._enrichmentInput);
   }
@@ -56,10 +49,7 @@ const providerSupportsOperation = (providerId, operation) => {
     };
   }
   if (providerId === "opsai_native") {
-    if (
-      op === "find_work_email" ||
-      op === "verify_work_email"
-    ) {
+    if (op === "find_work_email" || op === "verify_work_email") {
       return {
         supported: false,
         code: "DATA_ENRICHMENT_OPERATION_UNSUPPORTED",
@@ -75,6 +65,30 @@ const providerSupportsOperation = (providerId, operation) => {
         code: "DATA_ENRICHMENT_OPERATION_UNSUPPORTED",
         message:
           "Apollo people match returns email_status when an email is present, but dedicated verify-only is not exposed as a separate billable workflow here. Use Find Work Email / Enrich Person.",
+      };
+    }
+  }
+  if (providerId === "apify") {
+    if (op === "find_work_email" || op === "verify_work_email") {
+      return {
+        supported: false,
+        code: "DATA_ENRICHMENT_OPERATION_UNSUPPORTED",
+        message:
+          "Apify enrichment covers public profile/company data only. Use Hunter or Apollo for work email.",
+      };
+    }
+  }
+  if (providerId === "hunter") {
+    if (
+      op === "enrich_person" ||
+      op === "enrich_company" ||
+      op === "extract_requirement_details"
+    ) {
+      return {
+        supported: false,
+        code: "DATA_ENRICHMENT_OPERATION_UNSUPPORTED",
+        message:
+          "Hunter supports Find Work Email, Verify Work Email, and professional email within Enrich Lead.",
       };
     }
   }
@@ -113,8 +127,16 @@ const enrichItems = async ({
   fetchImpl = null,
   fixturePerson = null,
   fixtureOrg = null,
+  fixtureProfile = null,
+  fixtureCompany = null,
+  fixtureFinder = null,
+  fixtureVerifier = null,
   revealPersonalEmails = false,
   revealPhoneNumber = false,
+  profileDepth = "basic",
+  billingMode = "free",
+  remainingChargeUsd = null,
+  signal = null,
 } = {}) => {
   const capability = providerSupportsOperation(provider, operation);
   if (!capability.supported) {
@@ -133,7 +155,6 @@ const enrichItems = async ({
       ? selectedFields.map(String)
       : [...ALL_FIELD_IDS];
 
-  // Operation-scoped field defaults
   let effectiveFields = fields;
   if (operation === "enrich_person") {
     effectiveFields = fields.filter(
@@ -141,7 +162,7 @@ const enrichItems = async ({
     );
   } else if (operation === "enrich_company") {
     effectiveFields = fields.filter((f) => f.startsWith("company."));
-  } else if (operation === "find_work_email") {
+  } else if (operation === "find_work_email" || operation === "verify_work_email") {
     effectiveFields = ["contact.workEmail"];
   } else if (operation === "extract_requirement_details") {
     effectiveFields = fields.filter(
@@ -161,6 +182,7 @@ const enrichItems = async ({
     failed: 0,
     fieldsPopulated: 0,
     providerRequests: 0,
+    estimatedChargeUsd: 0,
     creditsConsumed: null,
     creditsAvailable: null,
     beforeCompleteness: { filled: 0, total: 0, percent: 0 },
@@ -171,6 +193,10 @@ const enrichItems = async ({
   let beforeFilled = 0;
   let afterFilled = 0;
   const totalFields = effectiveFields.length || ALL_FIELD_IDS.length;
+  let budgetRemaining =
+    remainingChargeUsd != null && Number.isFinite(Number(remainingChargeUsd))
+      ? Number(remainingChargeUsd)
+      : null;
 
   for (let i = 0; i < slice.length; i += 1) {
     const raw = slice[i];
@@ -190,6 +216,10 @@ const enrichItems = async ({
       ? listMissingFields(base, effectiveFields)
       : [...effectiveFields];
     if (refreshExisting) missing = [...effectiveFields];
+    // Verify always targets the existing work email even when already populated.
+    if (operation === "verify_work_email") {
+      missing = ["contact.workEmail"];
+    }
 
     const itemStatus = {
       index: i,
@@ -219,7 +249,6 @@ const enrichItems = async ({
       continue;
     }
 
-    // Always run OpsAi Native first for requirement fields (free).
     let patch = {};
     let fieldMeta = {};
     try {
@@ -234,6 +263,8 @@ const enrichItems = async ({
         fieldMeta = { ...fieldMeta, ...native.fieldMeta };
       }
 
+      const remainingMissing = missing.filter((f) => patch[f] == null);
+
       if (provider === "apollo") {
         if (report.providerRequests >= lookupCap) {
           itemStatus.status = "skipped";
@@ -242,7 +273,7 @@ const enrichItems = async ({
         } else {
           const apollo = await enrichApollo({
             identity,
-            missingFields: missing.filter((f) => patch[f] == null),
+            missingFields: remainingMissing,
             credential,
             workspaceId,
             cacheTtlMs,
@@ -265,19 +296,89 @@ const enrichItems = async ({
             report.review += 1;
             itemStatus.status = "review";
           }
-          if (statuses.some((s) => s.status === "ambiguous_or_missing_person_identity" || s.reason === "ambiguous_or_missing_person_identity")) {
+          if (
+            statuses.some(
+              (s) =>
+                s.status === "ambiguous_or_missing_person_identity" ||
+                s.reason === "ambiguous_or_missing_person_identity"
+            )
+          ) {
             report.review += 1;
             itemStatus.status = "review";
             itemStatus.reason = "ambiguous_person_identity";
           }
         }
       } else if (provider === "apify") {
-        await enrichApify();
+        if (report.providerRequests >= lookupCap) {
+          itemStatus.status = "skipped";
+          itemStatus.reason = "max_external_lookups_reached";
+          report.skipped += 1;
+        } else {
+          const apify = await enrichApify({
+            identity,
+            missingFields: remainingMissing,
+            credential,
+            workspaceId,
+            cacheTtlMs,
+            allowLive,
+            fetchImpl,
+            fixtureProfile,
+            fixtureCompany,
+            profileDepth,
+            billingMode,
+            remainingChargeUsd: budgetRemaining,
+            signal,
+          });
+          report.providerRequests += apify.lookups || 0;
+          if (apify.estimatedChargeUsd) {
+            report.estimatedChargeUsd += apify.estimatedChargeUsd;
+            if (budgetRemaining != null) {
+              budgetRemaining = Math.max(
+                0,
+                budgetRemaining - Number(apify.estimatedChargeUsd || 0)
+              );
+            }
+          }
+          patch = { ...patch, ...apify.patch };
+          fieldMeta = { ...fieldMeta, ...apify.fieldMeta };
+          const statuses = apify.statuses || [];
+          if (statuses.some((s) => s.status === "unmatched")) {
+            report.unmatched += 1;
+            itemStatus.status = "unmatched";
+          }
+          if (statuses.some((s) => s.reason === "apify_budget_exhausted")) {
+            itemStatus.reason = "apify_budget_exhausted";
+          }
+        }
       } else if (provider === "hunter") {
-        await enrichHunter();
+        if (report.providerRequests >= lookupCap) {
+          itemStatus.status = "skipped";
+          itemStatus.reason = "max_external_lookups_reached";
+          report.skipped += 1;
+        } else {
+          const hunter = await enrichHunter({
+            identity,
+            missingFields: remainingMissing,
+            credential,
+            workspaceId,
+            cacheTtlMs,
+            allowLive,
+            fetchImpl,
+            fixtureFinder,
+            fixtureVerifier,
+            operation,
+          });
+          report.providerRequests += hunter.lookups || 0;
+          patch = { ...patch, ...hunter.patch };
+          fieldMeta = { ...fieldMeta, ...hunter.fieldMeta };
+          const statuses = hunter.statuses || [];
+          if (statuses.some((s) => s.status === "unmatched")) {
+            report.unmatched += 1;
+            itemStatus.status = "unmatched";
+          }
+        }
       }
 
-      // Ambiguous person with only paid person fields requested → review, no contacts.
       if (
         identity.person.status === "ambiguous" &&
         missing.some((f) => f.startsWith("author.") || f.startsWith("contact."))
@@ -334,7 +435,6 @@ const enrichItems = async ({
         code: err.code || "DATA_ENRICHMENT_ITEM_FAILED",
         message: err.message || "Enrichment failed for item.",
       });
-      // Per-item failure does not abort the batch.
       const after = completenessScore(base, effectiveFields);
       afterFilled += after.filled;
       outItems.push({
@@ -374,6 +474,9 @@ const enrichItems = async ({
     0,
     report.afterCompleteness.total - report.afterCompleteness.filled
   );
+  if (budgetRemaining != null) {
+    report.remainingChargeUsd = budgetRemaining;
+  }
 
   return { items: outItems, report };
 };
@@ -382,4 +485,5 @@ module.exports = {
   enrichItems,
   providerSupportsOperation,
   resolveMappedInput,
+  runProvider,
 };

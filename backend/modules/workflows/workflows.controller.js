@@ -312,6 +312,40 @@ const testDataEnrichmentApollo = asyncHandler(async (req, res) => {
   }
 });
 
+const testDataEnrichmentHunter = asyncHandler(async (req, res) => {
+  const credentials = require("./credentials.service");
+  const {
+    testHunterConnection,
+  } = require("../../services/workflowDataEnrichment.service");
+  const credentialId = String(req.body?.credentialId || "").trim();
+  const workspaceId = String(req.body?.workspaceId || "").trim();
+  if (!credentialId || !workspaceId) {
+    return res.status(400).json({
+      ok: false,
+      code: "VALIDATION_ERROR",
+      message: "credentialId and workspaceId are required.",
+    });
+  }
+  try {
+    const cred = await credentials.getForWorkspace(credentialId, workspaceId);
+    if (!cred || cred.type !== "hunter") {
+      return res.status(400).json({
+        ok: false,
+        code: "DATA_ENRICHMENT_HUNTER_CREDENTIAL_REQUIRED",
+        message: "Select a Hunter credential.",
+      });
+    }
+    const result = await testHunterConnection({ credential: cred });
+    return res.json(result);
+  } catch (err) {
+    return res.status(200).json({
+      ok: false,
+      code: err.code || "DATA_ENRICHMENT_HUNTER_ERROR",
+      message: err.message || "Hunter connection test failed.",
+    });
+  }
+});
+
 const getLeadDiscoveryApifyUsage = asyncHandler(async (req, res) => {
   const credentials = require("./credentials.service");
   let credential = null;
@@ -1444,6 +1478,7 @@ module.exports = {
   getXLeadDiscoveryCatalog,
   getDataEnrichmentCatalog,
   testDataEnrichmentApollo,
+  testDataEnrichmentHunter,
   getLeadDiscoveryApifyUsage,
   testLinkedInNativeFeed,
   testLinkedInPerigon,

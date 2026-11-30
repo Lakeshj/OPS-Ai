@@ -25,6 +25,33 @@ type FieldDef = {
   group: string;
   mayConsumeCredits?: boolean;
   estimated?: boolean;
+  supported?: boolean;
+  availabilityLabel?: string;
+};
+
+type UsageBucket = {
+  usedUsd?: number | null;
+  remainingUsd?: number | null;
+  limitUsd?: number | null;
+  usedPercent?: number | null;
+  remainingPercent?: number | null;
+  available?: boolean;
+  infinite?: boolean;
+  reason?: string;
+  label?: string;
+} | null;
+
+type UsageState = {
+  available: boolean;
+  connected?: boolean;
+  reason?: string;
+  code?: string;
+  allowanceNote?: string;
+  refreshedAt?: string;
+  sharedAllowance?: boolean;
+  credentialInvalid?: boolean;
+  free: UsageBucket;
+  paid: UsageBucket;
 };
 
 type Props = {
@@ -69,18 +96,82 @@ const INPUT_KEYS: Array<{ key: string; label: string; placeholder: string }> = [
   },
 ];
 
+function UsageProgressBar({
+  title,
+  bucket,
+}: {
+  title: string;
+  bucket: UsageBucket;
+}) {
+  if (!bucket) {
+    return (
+      <p className="text-[11px] text-muted-foreground">
+        {title}: usage unavailable
+      </p>
+    );
+  }
+  if (bucket.available === false) {
+    return (
+      <p className="text-[11px] text-muted-foreground">
+        {title}: {bucket.reason || "Not available"}
+      </p>
+    );
+  }
+  const pct =
+    bucket.usedPercent != null && Number.isFinite(bucket.usedPercent)
+      ? Math.min(100, Math.max(0, bucket.usedPercent))
+      : null;
+  return (
+    <div className="space-y-1">
+      <div className="flex justify-between text-[11px]">
+        <span>{title}</span>
+        <span className="text-muted-foreground">
+          {bucket.usedUsd != null && bucket.limitUsd != null
+            ? `$${Number(bucket.usedUsd).toFixed(2)} / $${Number(bucket.limitUsd).toFixed(2)}`
+            : bucket.infinite
+              ? "No finite ceiling"
+              : bucket.remainingUsd != null
+                ? `$${Number(bucket.remainingUsd).toFixed(2)} remaining`
+                : "—"}
+        </span>
+      </div>
+      {pct != null ? (
+        <div className="h-1.5 overflow-hidden rounded bg-muted">
+          <div
+            className="h-full bg-foreground/70"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function DataEnrichmentFields({
   values,
   onChange,
   workspaceId,
 }: Props) {
-  const [catalogNote, setCatalogNote] = useState("");
-  const [fieldGroups, setFieldGroups] = useState<Record<string, FieldDef[]>>({});
-  const [providerNotes, setProviderNotes] = useState<Record<string, string>>({});
-  const [opSupport, setOpSupport] = useState<
-    Record<string, { supported: boolean; reason?: string | null }>
+  const [fieldGroups, setFieldGroups] = useState<Record<string, FieldDef[]>>(
+    {}
+  );
+  const [providerNotes, setProviderNotes] = useState<Record<string, string>>(
+    {}
+  );
+  const [providerMeta, setProviderMeta] = useState<
+    Record<
+      string,
+      { role?: string | null; pricingModel?: string | null; label?: string }
+    >
   >({});
+  const [opSupport, setOpSupport] = useState<{
+    supported: boolean;
+    reason?: string | null;
+  } | null>(null);
   const [testNote, setTestNote] = useState("");
+  const [usage, setUsage] = useState<UsageState | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+  const [actorPricing, setActorPricing] = useState<string>("");
 
   const provider = String(values.dataProvider || "opsai_native");
   const operation = String(values.operation || "enrich_lead");
@@ -98,37 +189,119 @@ export function DataEnrichmentFields({
     workflowCredentialsApi
       .getDataEnrichmentCatalog()
       .then((cat) => {
+        const byProvider =
+          (
+            cat as {
+              fieldsByProvider?: Record<string, Record<string, FieldDef[]>>;
+            }
+          ).fieldsByProvider?.[provider] || cat.fields || {};
         const groups: Record<string, FieldDef[]> = {};
-        const fields = cat.fields || {};
-        for (const [group, list] of Object.entries(fields)) {
+        for (const [group, list] of Object.entries(byProvider)) {
           groups[group] = (list as FieldDef[]) || [];
         }
         setFieldGroups(groups);
         const notes: Record<string, string> = {};
-        const support: Record<
+        const meta: Record<
           string,
-          { supported: boolean; reason?: string | null }
+          { role?: string | null; pricingModel?: string | null; label?: string }
         > = {};
+        let support: { supported: boolean; reason?: string | null } | null =
+          null;
         for (const p of cat.providers || []) {
           notes[p.id] = p.note || "";
-          const op = (p.operations || []).find((o) => o.id === operation);
-          if (p.id === provider && op) {
-            support[operation] = {
-              supported: op.supported !== false,
-              reason: op.reason,
-            };
+          meta[p.id] = {
+            role: (p as { role?: string }).role,
+            pricingModel: (p as { pricingModel?: string }).pricingModel,
+            label: p.label,
+          };
+          if (p.id === provider) {
+            const op = (p.operations || []).find((o) => o.id === operation);
+            if (op) {
+              support = {
+                supported: op.supported !== false,
+                reason: op.reason,
+              };
+            }
           }
         }
         setProviderNotes(notes);
+        setProviderMeta(meta);
         setOpSupport(support);
-        setCatalogNote(
-          (cat.notes || []).slice(0, 2).join(" ")
-        );
+        const actors = (
+          cat as {
+            apifyActors?: {
+              profile?: { pricing?: { profileBasicUsd?: number; profileFullUsd?: number } };
+              company?: { approxPerCompanyUsd?: number };
+            };
+          }
+        ).apifyActors;
+        if (actors?.profile?.pricing) {
+          const basic = actors.profile.pricing.profileBasicUsd;
+          const full = actors.profile.pricing.profileFullUsd;
+          const company = actors.company?.approxPerCompanyUsd;
+          setActorPricing(
+            `Profile basic $${basic} · full $${full}${
+              company != null
+                ? ` · company ~$${company}/result (approx)`
+                : ""
+            }. Shared Apify monthly allowance with LinkedIn/Meta/X.`
+          );
+        }
       })
       .catch(() => {
-        setCatalogNote("Catalog unavailable.");
+        setFieldGroups({});
       });
   }, [provider, operation]);
+
+  useEffect(() => {
+    if (provider !== "apify" || !values.apifyCredentialId || !workspaceId) {
+      setUsage(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setUsageLoading(true);
+      workflowCredentialsApi
+        .getLinkedInLeadDiscoveryUsage({
+          provider: "apify",
+          credentialId: String(values.apifyCredentialId || ""),
+          workspaceId: workspaceId || "",
+          refresh: false,
+        })
+        .then((res) => {
+          if (cancelled) return;
+          setUsage({
+            available: Boolean(res.available),
+            connected: res.connected,
+            reason: res.reason,
+            code: res.code,
+            allowanceNote: res.allowanceNote,
+            refreshedAt: res.refreshedAt,
+            sharedAllowance: res.sharedAllowance,
+            credentialInvalid: res.credentialInvalid,
+            free: res.free || null,
+            paid: (res.paid as UsageBucket) || null,
+          });
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setUsage({
+              available: false,
+              reason: "Usage status unavailable.",
+              free: null,
+              paid: null,
+            });
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setUsageLoading(false);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [provider, values.apifyCredentialId, workspaceId]);
 
   const allFieldIds = useMemo(
     () => Object.values(fieldGroups).flat().map((f) => f.id),
@@ -150,6 +323,14 @@ export function DataEnrichmentFields({
         : provider === "apify"
           ? "apify"
           : null;
+
+  /** Single actionable status — avoid duplicating provider note + op reason. */
+  const statusMessage = useMemo(() => {
+    if (opSupport?.supported === false) {
+      return opSupport.reason || "Not supported for the selected provider.";
+    }
+    return providerNotes[provider] || "";
+  }, [opSupport, providerNotes, provider]);
 
   return (
     <div className="space-y-4 text-sm">
@@ -177,12 +358,6 @@ export function DataEnrichmentFields({
             </SelectItem>
           </SelectContent>
         </Select>
-        {opSupport[operation]?.supported === false ? (
-          <p className="text-xs text-amber-700">
-            {opSupport[operation]?.reason ||
-              "Not supported for the selected provider."}
-          </p>
-        ) : null}
       </div>
 
       <div className="space-y-1">
@@ -195,14 +370,34 @@ export function DataEnrichmentFields({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="opsai_native">OpsAi Native</SelectItem>
-            <SelectItem value="apollo">Apollo.ai</SelectItem>
-            <SelectItem value="apify">Apify (gated)</SelectItem>
-            <SelectItem value="hunter">Hunter.io (gated)</SelectItem>
+            <SelectItem value="opsai_native">
+              OpsAi Native — default · free local
+            </SelectItem>
+            <SelectItem value="apify">
+              Apify — primary external
+            </SelectItem>
+            <SelectItem value="apollo">
+              Apollo.ai — optional premium
+            </SelectItem>
+            <SelectItem value="hunter">
+              Hunter.io — optional email
+            </SelectItem>
           </SelectContent>
         </Select>
-        {providerNotes[provider] ? (
-          <p className="text-xs text-muted-foreground">{providerNotes[provider]}</p>
+        <p className="text-[11px] text-muted-foreground">
+          Providers are never switched automatically. Paid lookups only run for
+          the provider you select.
+        </p>
+        {providerMeta[provider]?.pricingModel ? (
+          <p className="text-[10px] text-muted-foreground">
+            Pricing model: {providerMeta[provider].pricingModel}
+            {providerMeta[provider].role
+              ? ` · role: ${providerMeta[provider].role}`
+              : ""}
+          </p>
+        ) : null}
+        {statusMessage ? (
+          <p className="text-xs text-muted-foreground">{statusMessage}</p>
         ) : null}
       </div>
 
@@ -212,8 +407,9 @@ export function DataEnrichmentFields({
           <CredentialPicker
             workspaceId={workspaceId}
             value={String(
-              (values as Record<string, unknown>)[`${credentialType}CredentialId`] ||
-                ""
+              (values as Record<string, unknown>)[
+                `${credentialType}CredentialId`
+              ] || ""
             )}
             onChange={(id) =>
               onChange({
@@ -230,10 +426,11 @@ export function DataEnrichmentFields({
               onClick={async () => {
                 setTestNote("Testing…");
                 try {
-                  const res = await workflowCredentialsApi.testDataEnrichmentApollo({
-                    credentialId: String(values.apolloCredentialId || ""),
-                    workspaceId: workspaceId || "",
-                  });
+                  const res =
+                    await workflowCredentialsApi.testDataEnrichmentApollo({
+                      credentialId: String(values.apolloCredentialId || ""),
+                      workspaceId: workspaceId || "",
+                    });
                   setTestNote(
                     res.ok
                       ? "Apollo connection OK."
@@ -249,9 +446,152 @@ export function DataEnrichmentFields({
               Test Apollo connection
             </Button>
           ) : null}
+          {provider === "hunter" ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                setTestNote("Testing…");
+                try {
+                  const res =
+                    await workflowCredentialsApi.testDataEnrichmentHunter({
+                      credentialId: String(values.hunterCredentialId || ""),
+                      workspaceId: workspaceId || "",
+                    });
+                  setTestNote(
+                    res.ok
+                      ? "Hunter connection OK."
+                      : res.message || "Hunter connection failed."
+                  );
+                } catch (err) {
+                  setTestNote(
+                    err instanceof Error ? err.message : "Hunter test failed."
+                  );
+                }
+              }}
+            >
+              Test Hunter connection
+            </Button>
+          ) : null}
           {testNote ? (
             <p className="text-xs text-muted-foreground">{testNote}</p>
           ) : null}
+        </div>
+      ) : null}
+
+      {provider === "apify" ? (
+        <div className="space-y-2 rounded-md border border-border/60 p-2">
+          <Label className="text-[11px]">Apify billing &amp; usage</Label>
+          <p className="text-[11px] text-muted-foreground">
+            Free/Paid share one Apify monthly allowance with LinkedIn, Meta and X
+            Lead Discovery — not separate quotas. Free never auto-switches to
+            Paid.
+          </p>
+          {actorPricing ? (
+            <p className="text-[10px] text-muted-foreground">{actorPricing}</p>
+          ) : null}
+          <div>
+            <Label className="text-[11px]">Billing mode</Label>
+            <Select
+              value={String(values.apifyBillingMode || "free")}
+              onValueChange={(v) => onChange({ apifyBillingMode: v })}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="free">Free</SelectItem>
+                <SelectItem value="paid">Paid</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label className="text-[11px]">Profile depth</Label>
+            <Select
+              value={String(values.profileDepth || "basic")}
+              onValueChange={(v) => onChange({ profileDepth: v })}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="basic">Basic (default · lower cost)</SelectItem>
+                <SelectItem value="full">Full (optional · may cost more)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label className="text-[11px]">Usage</Label>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-[11px]"
+                disabled={usageLoading || !values.apifyCredentialId}
+                onClick={() => {
+                  setUsageLoading(true);
+                  workflowCredentialsApi
+                    .getLinkedInLeadDiscoveryUsage({
+                      provider: "apify",
+                      credentialId: String(values.apifyCredentialId || ""),
+                      workspaceId: workspaceId || "",
+                      refresh: true,
+                    })
+                    .then((res) =>
+                      setUsage({
+                        available: Boolean(res.available),
+                        connected: res.connected,
+                        reason: res.reason,
+                        code: res.code,
+                        allowanceNote: res.allowanceNote,
+                        refreshedAt: res.refreshedAt,
+                        sharedAllowance: res.sharedAllowance,
+                        credentialInvalid: res.credentialInvalid,
+                        free: res.free || null,
+                        paid: (res.paid as UsageBucket) || null,
+                      })
+                    )
+                    .catch(() =>
+                      setUsage({
+                        available: false,
+                        reason: "Usage status unavailable.",
+                        free: null,
+                        paid: null,
+                      })
+                    )
+                    .finally(() => setUsageLoading(false));
+                }}
+              >
+                Refresh usage
+              </Button>
+            </div>
+            {usageLoading ? (
+              <p className="text-[11px] text-muted-foreground">Loading usage…</p>
+            ) : (
+              <>
+                {usage?.credentialInvalid ? (
+                  <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px]">
+                    {usage.reason ||
+                      "Apify connection is invalid. Edit or replace the API token."}
+                  </p>
+                ) : null}
+                {usage?.reason && !usage.credentialInvalid ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {usage.reason}
+                  </p>
+                ) : null}
+                <UsageProgressBar title="Free" bucket={usage?.free || null} />
+                <UsageProgressBar title="Paid" bucket={usage?.paid || null} />
+                {usage?.refreshedAt ? (
+                  <p className="text-[10px] text-muted-foreground">
+                    Last refreshed: {usage.refreshedAt}
+                  </p>
+                ) : null}
+              </>
+            )}
+          </div>
         </div>
       ) : null}
 
@@ -277,6 +617,10 @@ export function DataEnrichmentFields({
             </Button>
           </div>
         </div>
+        <p className="text-[11px] text-muted-foreground">
+          Selecting all fields does not guarantee all data will be returned —
+          only fields supported by the selected provider may be filled.
+        </p>
         {Object.entries(fieldGroups).map(([group, fields]) => (
           <div key={group} className="space-y-1">
             <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -293,13 +637,17 @@ export function DataEnrichmentFields({
                     className="mt-1"
                     checked={selected.has(f.id)}
                     onChange={() => toggleField(f.id)}
+                    disabled={f.supported === false}
                   />
                   <span>
                     <span className="font-medium">{f.label}</span>
                     <span className="ml-1 text-xs text-muted-foreground">
                       {f.id}
-                      {f.mayConsumeCredits ? " · may use credits" : ""}
-                      {f.estimated ? " · estimated when from Apollo" : ""}
+                      {f.availabilityLabel
+                        ? ` · ${f.availabilityLabel}`
+                        : f.mayConsumeCredits
+                          ? " · May consume credits"
+                          : ""}
                     </span>
                   </span>
                 </label>
@@ -317,7 +665,10 @@ export function DataEnrichmentFields({
         </p>
         <div className="grid gap-2">
           {INPUT_KEYS.map((row) => (
-            <div key={row.key} className="grid grid-cols-[140px_1fr] items-center gap-2">
+            <div
+              key={row.key}
+              className="grid grid-cols-[140px_1fr] items-center gap-2"
+            >
               <span className="text-xs text-muted-foreground">{row.label}</span>
               <Input
                 value={inputMap[row.key] || ""}
@@ -387,7 +738,9 @@ export function DataEnrichmentFields({
             min={1}
             max={100}
             value={Number(values.maxLeads || 25)}
-            onChange={(e) => onChange({ maxLeads: Number(e.target.value) || 25 })}
+            onChange={(e) =>
+              onChange({ maxLeads: Number(e.target.value) || 25 })
+            }
           />
         </div>
         <div>
@@ -415,10 +768,6 @@ export function DataEnrichmentFields({
           />
         </div>
       </div>
-
-      {catalogNote ? (
-        <p className="text-xs text-muted-foreground">{catalogNote}</p>
-      ) : null}
     </div>
   );
 }
