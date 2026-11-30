@@ -616,6 +616,9 @@ export interface WorkflowNodeData {
   hunterCredentialId?: string;
   /** Apify profile-detail depth: basic (default) | full */
   profileDepth?: string;
+  /** inherit | independent — Apify credential from upstream discovery */
+  apifyConnectionMode?: string;
+  apifyInheritFromNodeId?: string;
   contentType?: string;
   authorTitle?: string;
   mediaId?: string;

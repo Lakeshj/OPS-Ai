@@ -137,7 +137,9 @@ const enrichItems = async ({
   billingMode = "free",
   remainingChargeUsd = null,
   signal = null,
+  onDiag = null,
 } = {}) => {
+  const diag = typeof onDiag === "function" ? onDiag : () => {};
   const capability = providerSupportsOperation(provider, operation);
   if (!capability.supported) {
     throw new AppError(
@@ -150,6 +152,9 @@ const enrichItems = async ({
   const rawItems = Array.isArray(items) ? items : [];
   const limit = Math.min(Math.max(Number(maxLeads) || 25, 1), 100);
   const lookupCap = Math.min(Math.max(Number(maxExternalLookups) || 50, 0), 500);
+  // Mutually exclusive: refresh wins only when explicitly set; else missing-only.
+  const useRefresh = refreshExisting === true;
+  const useMissingOnly = useRefresh ? false : enrichMissingOnly !== false;
   const fields =
     Array.isArray(selectedFields) && selectedFields.length
       ? selectedFields.map(String)
@@ -180,6 +185,8 @@ const enrichItems = async ({
     unmatched: 0,
     review: 0,
     failed: 0,
+    notProcessed: 0,
+    outputCount: 0,
     fieldsPopulated: 0,
     providerRequests: 0,
     estimatedChargeUsd: 0,
@@ -189,6 +196,7 @@ const enrichItems = async ({
     afterCompleteness: { filled: 0, total: 0, percent: 0 },
     errors: [],
   };
+  diag("input_count", { inputCount: rawItems.length, maxLeads: limit });
 
   let beforeFilled = 0;
   let afterFilled = 0;
@@ -212,14 +220,20 @@ const enrichItems = async ({
     const mapped = resolveMappedInput(base, inputMap);
     const identity = resolveIdentity(mapped, base);
 
-    let missing = enrichMissingOnly
+    let missing = useMissingOnly
       ? listMissingFields(base, effectiveFields)
       : [...effectiveFields];
-    if (refreshExisting) missing = [...effectiveFields];
+    if (useRefresh) missing = [...effectiveFields];
     // Verify always targets the existing work email even when already populated.
     if (operation === "verify_work_email") {
       missing = ["contact.workEmail"];
     }
+    diag("missing_fields", {
+      index: i,
+      missingFieldCount: missing.length,
+      personStatus: identity.person?.status,
+      companyStatus: identity.company?.status,
+    });
 
     const itemStatus = {
       index: i,
@@ -397,7 +411,7 @@ const enrichItems = async ({
       }
 
       const merged = mergeEnrichment(base, patch, {
-        refreshExisting: refreshExisting === true,
+        refreshExisting: useRefresh,
         fieldMeta,
       });
       itemStatus.applied = merged.applied;
@@ -477,6 +491,39 @@ const enrichItems = async ({
   if (budgetRemaining != null) {
     report.remainingChargeUsd = budgetRemaining;
   }
+
+  // Preserve leads beyond maxLeads — never silently discard.
+  for (let i = limit; i < rawItems.length; i += 1) {
+    const raw = rawItems[i];
+    const base =
+      raw && typeof raw === "object" && raw.json && typeof raw.json === "object"
+        ? cloneJson(raw.json)
+        : cloneJson(raw || {});
+    const pairedItem = raw?.pairedItem;
+    report.notProcessed += 1;
+    outItems.push({
+      json: {
+        ...base,
+        enrichmentStatus: "not_processed",
+        enrichmentDetail: {
+          index: i,
+          status: "not_processed",
+          reason: "max_leads_reached",
+        },
+      },
+      ...(pairedItem != null ? { pairedItem } : {}),
+    });
+    diag("item_skipped", { index: i, reason: "max_leads_reached" });
+  }
+
+  report.outputCount = outItems.length;
+  diag("output_count", {
+    outputCount: report.outputCount,
+    enriched: report.enriched,
+    skipped: report.skipped,
+    failed: report.failed,
+    notProcessed: report.notProcessed,
+  });
 
   return { items: outItems, report };
 };

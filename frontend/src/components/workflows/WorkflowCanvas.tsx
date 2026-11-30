@@ -779,6 +779,8 @@ const defaultDataForType = (
         cacheTtlHours: 168,
         profileDepth: "basic",
         apifyBillingMode: "free",
+        apifyConnectionMode: "",
+        apifyInheritFromNodeId: "",
         apolloCredentialId: "",
         hunterCredentialId: "",
         apifyCredentialId: "",

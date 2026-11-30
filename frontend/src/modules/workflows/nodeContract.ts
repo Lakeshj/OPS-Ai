@@ -2329,9 +2329,11 @@ export const NODE_CONTRACTS: Record<WorkflowNodeType, NodeContract> = {
     dirtyTriggers: ["params", "edges", "pin", "disabled"],
     edgeCases: [
       "Independent Step 2 enrichment — does not rewrite Lead Discovery executors",
+      "Reads context.inputItems (engine incoming), not context.items map",
+      "Preserves every incoming lead: enriched / skipped / unmatched / failed / not_processed",
+      "Apify may inherit credential+billing from upstream discovery; never copies tokens",
       "Default provider OpsAi Native; Apify primary external; Apollo/Hunter optional — no auto-switch",
-      "Default: enrich missing fields only; preserve nonempty values",
-      "Apollo personal email / mobile reveal disabled by default",
+      "Default: enrich missing fields only; mutually exclusive with refresh",
       "company.annualTurnover never mapped from funding",
     ],
   },

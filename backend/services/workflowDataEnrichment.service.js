@@ -26,6 +26,9 @@ const {
   extractApiKey: extractHunterKey,
   testHunterConnection,
 } = require("./dataEnrichment/providers/hunter");
+const { resolveApifyConnection } = require("./dataEnrichment/apifyInheritance");
+const { autoDetectInputMap } = require("./dataEnrichment/identityAutoMap");
+const { logEnrichment } = require("./dataEnrichment/diagnostics");
 
 const SECRET_KEY_RE =
   /(access[_-]?token|api[_-]?token|api[_-]?key|refresh[_-]?token|client[_-]?secret|cookie|authorization|^password$|^secret$|^token$)/i;
@@ -56,10 +59,22 @@ const sanitizeDataEnrichmentNodeData = (data) => {
     }
     next.inputMap = cleaned;
   }
-  next.enrichMissingOnly = next.enrichMissingOnly !== false;
-  next.refreshExisting = next.refreshExisting === true;
+  // Mutually exclusive enrichment behaviour — default missing-only.
+  if (next.refreshExisting === true) {
+    next.refreshExisting = true;
+    next.enrichMissingOnly = false;
+  } else {
+    next.enrichMissingOnly = next.enrichMissingOnly !== false;
+    next.refreshExisting = false;
+  }
   next.revealPersonalEmails = next.revealPersonalEmails === true;
   next.revealPhoneNumber = next.revealPhoneNumber === true;
+  const connMode = String(next.apifyConnectionMode || "").trim().toLowerCase();
+  next.apifyConnectionMode =
+    connMode === "independent" || connMode === "inherit" ? connMode : "";
+  if (next.apifyInheritFromNodeId != null) {
+    next.apifyInheritFromNodeId = String(next.apifyInheritFromNodeId).trim();
+  }
   if (next.maxLeads != null) {
     const n = Number(next.maxLeads);
     next.maxLeads = Number.isFinite(n) ? Math.min(Math.max(Math.floor(n), 1), 100) : 25;
@@ -206,14 +221,43 @@ const loadCredentialSecret = async (credentialId, workspaceId, context) => {
   }
 };
 
+/**
+ * Engine passes incoming leads as context.inputItems.
+ * context.items is the run-wide nodeId→items map — never treat it as the input array.
+ */
+const resolveIncomingItems = (context = {}) => {
+  if (Array.isArray(context.inputItems)) return context.inputItems;
+  // Offline / unit callers may still pass a plain array as context.items.
+  if (Array.isArray(context.items)) return context.items;
+  return [];
+};
+
 const executeDataEnrichmentNode = async (node, context = {}) => {
+  const startedAt = Date.now();
   const data = sanitizeDataEnrichmentNodeData(node?.data || {});
   const operation = data.operation || "enrich_lead";
   const provider = data.dataProvider || "opsai_native";
-  const itemsIn = Array.isArray(context.items) ? context.items : [];
+  const itemsIn = resolveIncomingItems(context);
+  const runId = context.runId || context.currentRunId || null;
+  const nodeId = node?.id || context.currentNodeId || null;
+
+  logEnrichment("started", {
+    runId,
+    nodeId,
+    workspaceId: context.workspaceId || null,
+    provider,
+    operation,
+    inputCount: itemsIn.length,
+  });
 
   const capability = providerSupportsOperation(provider, operation);
   if (!capability.supported) {
+    logEnrichment("item_failed", {
+      runId,
+      nodeId,
+      code: capability.code,
+      reason: capability.message,
+    });
     throw new AppError(
       capability.message || "Unsupported enrichment operation for provider.",
       400,
@@ -221,17 +265,71 @@ const executeDataEnrichmentNode = async (node, context = {}) => {
     );
   }
 
+  if (!itemsIn.length) {
+    const report = {
+      totalInput: 0,
+      processed: 0,
+      enriched: 0,
+      skipped: 0,
+      unmatched: 0,
+      review: 0,
+      failed: 0,
+      notProcessed: 0,
+      outputCount: 0,
+      providerRequests: 0,
+      noInput: true,
+    };
+    logEnrichment("completed", {
+      runId,
+      nodeId,
+      inputCount: 0,
+      outputCount: 0,
+      reason: "no_input_data",
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      items: [],
+      resolved: {
+        itemsIn: 0,
+        itemsOut: 0,
+        noInput: true,
+        provider,
+        operation,
+      },
+      output: {
+        noInput: true,
+        message:
+          "No Input Data — connect an upstream node that produces leads, or pin sample items.",
+        report,
+      },
+      meta: {
+        provider: "data_enrichment",
+        dataProvider: provider,
+        operation,
+        report,
+        message:
+          "No Input Data — Data Enrichment received 0 items. Workflow success does not mean enrichment ran.",
+      },
+    };
+  }
+
+  // Production workflow runs default to live provider calls; offline tests pass allowLive:false.
+  const allowLive = context.allowLive !== false;
   let credential = null;
   let remainingChargeUsd = null;
+  let apifyConnection = null;
+  let effectiveBillingMode = data.apifyBillingMode || "free";
+  let effectiveCredentialId = null;
 
   if (provider === "apollo") {
+    effectiveCredentialId = data.apolloCredentialId || null;
     credential = await loadCredentialSecret(
       data.apolloCredentialId,
       context.workspaceId,
       context
     );
     if (
-      context.allowLive === true &&
+      allowLive &&
       !extractApiKey(credential) &&
       !context.fixturePerson &&
       !context.fixtureOrg
@@ -243,32 +341,37 @@ const executeDataEnrichmentNode = async (node, context = {}) => {
       );
     }
   } else if (provider === "apify") {
+    apifyConnection = resolveApifyConnection({
+      data,
+      graph: context.graph,
+      nodeId,
+    });
+    effectiveCredentialId = apifyConnection.apifyCredentialId;
+    effectiveBillingMode = apifyConnection.apifyBillingMode || "free";
     credential = await loadCredentialSecret(
-      data.apifyCredentialId,
+      effectiveCredentialId,
       context.workspaceId,
       context
     );
     const hasFixtures = Boolean(context.fixtureProfile || context.fixtureCompany);
-    if (
-      context.allowLive === true &&
-      !extractApifyToken(credential) &&
-      !hasFixtures
-    ) {
+    if (allowLive && !extractApifyToken(credential) && !hasFixtures) {
       throw new AppError(
-        "Select an Apify credential before running live Apify enrichment.",
+        apifyConnection.mode === "inherit"
+          ? "Inherited Apify credential could not be loaded. Check the upstream discovery connection or configure independently."
+          : "Select an Apify credential before running live Apify enrichment.",
         400,
         "DATA_ENRICHMENT_APIFY_CREDENTIAL_REQUIRED"
       );
     }
     if (
-      context.allowLive === true &&
+      allowLive &&
       extractApifyToken(credential) &&
       !hasFixtures &&
       context.skipApifyBillingGate !== true
     ) {
       const { gate } = await prepareApifyEntitlement({
         credential,
-        billingMode: data.apifyBillingMode || "free",
+        billingMode: effectiveBillingMode,
         fetchImpl: context.fetchImpl || null,
       });
       remainingChargeUsd =
@@ -278,13 +381,14 @@ const executeDataEnrichmentNode = async (node, context = {}) => {
       remainingChargeUsd = Number(context.remainingChargeUsd);
     }
   } else if (provider === "hunter") {
+    effectiveCredentialId = data.hunterCredentialId || null;
     credential = await loadCredentialSecret(
       data.hunterCredentialId,
       context.workspaceId,
       context
     );
     if (
-      context.allowLive === true &&
+      allowLive &&
       !extractHunterKey(credential) &&
       !context.fixtureFinder &&
       !context.fixtureVerifier
@@ -297,12 +401,26 @@ const executeDataEnrichmentNode = async (node, context = {}) => {
     }
   }
 
+  const inputMap = autoDetectInputMap(itemsIn[0], data.inputMap || {});
+  logEnrichment("configuration_resolved", {
+    runId,
+    nodeId,
+    provider,
+    operation,
+    connectionMode: apifyConnection?.mode || null,
+    inheritFromNodeId: apifyConnection?.inheritFromNodeId || null,
+    credentialId: effectiveCredentialId ? String(effectiveCredentialId).slice(0, 8) : null,
+    billingMode: provider === "apify" ? effectiveBillingMode : null,
+    profileDepth: data.profileDepth || "basic",
+    inputCount: itemsIn.length,
+  });
+
   const result = await enrichItems({
     items: itemsIn,
     operation,
     provider,
     selectedFields: data.selectedFields,
-    inputMap: data.inputMap,
+    inputMap,
     enrichMissingOnly: data.enrichMissingOnly !== false,
     refreshExisting: data.refreshExisting === true,
     maxLeads: data.maxLeads,
@@ -310,7 +428,7 @@ const executeDataEnrichmentNode = async (node, context = {}) => {
     workspaceId: context.workspaceId,
     credential,
     cacheTtlMs: Math.round((Number(data.cacheTtlHours) || 168) * 3600 * 1000),
-    allowLive: context.allowLive === true,
+    allowLive,
     fetchImpl: context.fetchImpl || null,
     fixturePerson: context.fixturePerson || null,
     fixtureOrg: context.fixtureOrg || null,
@@ -321,20 +439,62 @@ const executeDataEnrichmentNode = async (node, context = {}) => {
     revealPersonalEmails: data.revealPersonalEmails === true,
     revealPhoneNumber: data.revealPhoneNumber === true,
     profileDepth: data.profileDepth || "basic",
-    billingMode: data.apifyBillingMode || "free",
+    billingMode: effectiveBillingMode,
     remainingChargeUsd,
     signal: context.signal || null,
+    onDiag: (event, payload) =>
+      logEnrichment(event, { runId, nodeId, provider, ...payload }),
   });
 
   const report = stripSecretKeys(result.report);
+  logEnrichment("completed", {
+    runId,
+    nodeId,
+    provider,
+    inputCount: report.totalInput,
+    outputCount: report.outputCount,
+    enriched: report.enriched,
+    skipped: report.skipped,
+    failed: report.failed,
+    notProcessed: report.notProcessed,
+    providerRequests: report.providerRequests,
+    durationMs: Date.now() - startedAt,
+  });
+
+  const message = `Data Enrichment: in=${report.totalInput} out=${report.outputCount} enriched=${report.enriched} skipped=${report.skipped} failed=${report.failed} notProcessed=${report.notProcessed || 0}.`;
+
   return {
     items: result.items,
+    resolved: {
+      itemsIn: report.totalInput,
+      itemsOut: report.outputCount,
+      enriched: report.enriched,
+      skipped: report.skipped,
+      failed: report.failed,
+      notProcessed: report.notProcessed || 0,
+      provider,
+      operation,
+      connectionMode: apifyConnection?.mode || null,
+      inheritFromNodeId: apifyConnection?.inheritFromNodeId || null,
+    },
+    output: {
+      report,
+      message,
+      counts: {
+        input: report.totalInput,
+        output: report.outputCount,
+        enriched: report.enriched,
+        skipped: report.skipped,
+        failed: report.failed,
+        notProcessed: report.notProcessed || 0,
+      },
+    },
     meta: {
       provider: "data_enrichment",
       dataProvider: provider,
       operation,
       report,
-      message: `Enriched ${report.enriched}/${report.processed} records (${report.beforeCompleteness.percent}% → ${report.afterCompleteness.percent}% selected-field completeness).`,
+      message,
     },
   };
 };
@@ -345,6 +505,9 @@ module.exports = {
   getDataEnrichmentCatalog,
   testApolloConnection,
   testHunterConnection,
+  resolveIncomingItems,
+  resolveApifyConnection,
+  autoDetectInputMap,
   OPERATIONS,
   PROVIDERS,
   SHEETS_COMPAT_PATHS,

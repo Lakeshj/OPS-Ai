@@ -381,6 +381,7 @@ function renderSpecial(
           values={values}
           onChange={onChange}
           workspaceId={context.workspaceId}
+          previewContext={context.previewContext}
         />
       );
     case "googleSheetsColumnMapping":
