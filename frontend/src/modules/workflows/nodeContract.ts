@@ -169,7 +169,9 @@ export type ParamCustomRenderer =
   | "instagramInsightsNotice"
   | "facebookPagePicker"
   | "facebookPagePostPicker"
-  | "linkedinLeadDiscoveryFields";
+  | "linkedinLeadDiscoveryFields"
+  | "metaLeadDiscoveryFields"
+  | "xLeadDiscoveryFields";
 
 export interface DisplayOptions {
   show?: Record<string, Array<string | number | boolean>>;
@@ -386,7 +388,7 @@ export const SCHEDULE_RULE_PARAMS: ParamDescriptor[] = [
     type: "options",
     default: "weeks",
     options: [
-      { name: "Seconds", value: "seconds" },
+      { name: "Run once", value: "once" },
       { name: "Minutes", value: "minutes" },
       { name: "Hours", value: "hours" },
       { name: "Days", value: "days" },
@@ -485,20 +487,26 @@ export const SCHEDULE_RULE_PARAMS: ParamDescriptor[] = [
     placeholder: "0 7 * * 1",
     displayOptions: { show: { triggerInterval: ["cron"] } },
   },
+  {
+    name: "runAt",
+    displayName: "Run at",
+    type: "string",
+    displayOptions: { show: { triggerInterval: ["once"] } },
+  },
 ];
 
 const SCHEDULE_OUTPUT_SCHEMA: Record<string, string> = {
-  timestamp: "ISO-8601 with timezone offset",
-  "Readable date": "September 1st 2026, 4:51:00 pm",
-  "Readable time": "4:51:00 pm",
-  "Day of week": "Tuesday",
-  Year: "2026",
-  Month: "September",
-  "Day of month": "01",
-  Hour: "16",
-  Minute: "51",
-  Second: "00",
-  Timezone: "Asia/Calcutta (UTC+05:30)",
+  timestamp: "ISO-8601 instant of this execution",
+  "Readable date": "Localized date and time in the schedule timezone",
+  "Readable time": "Localized time in the schedule timezone",
+  "Day of week": "Weekday in the schedule timezone",
+  Year: "Calendar year",
+  Month: "Month name",
+  "Day of month": "Day of month",
+  Hour: "Hour (24h)",
+  Minute: "Minute",
+  Second: "Second",
+  Timezone: "IANA timezone with UTC offset",
 };
 
 // ---------------------------------------------------------------------------
@@ -2223,7 +2231,7 @@ export const NODE_CONTRACTS: Record<WorkflowNodeType, NodeContract> = {
   linkedinLeadDiscovery: {
     type: "linkedinLeadDiscovery",
     version: 1,
-    category: "Marketing",
+    category: "Lead Generation",
     label: "LinkedIn Lead Discovery",
     inputs: [mainIn()],
     outputs: [mainOut, errorOut],
@@ -2240,6 +2248,48 @@ export const NODE_CONTRACTS: Record<WorkflowNodeType, NodeContract> = {
       "Apify is optional (adapter boundary in M10.1; live M10.3)",
       "Independent of LinkedIn Page Native and LinkedIn Ads Native",
       "Does not qualify leads or send outreach",
+    ],
+  },
+
+  metaLeadDiscovery: {
+    type: "metaLeadDiscovery",
+    version: 1,
+    category: "Lead Generation",
+    label: "Meta Lead Discovery",
+    inputs: [mainIn()],
+    outputs: [mainOut, errorOut],
+    cardinality: "1-to-N",
+    pairedItemPolicy: "fanOut",
+    settings: SETTINGS_ACTION,
+    capabilities: CAP_ACTION,
+    isSideEffecting: true,
+    params: [],
+    dirtyTriggers: ["params", "edges", "pin", "disabled"],
+    edgeCases: [
+      "Discover public Facebook/Instagram opportunity posts",
+      "Independent of Instagram Native, Facebook Page Native, Meta Ads, and LinkedIn Lead Discovery",
+      "Official Graph public keyword search is not available",
+    ],
+  },
+
+  xLeadDiscovery: {
+    type: "xLeadDiscovery",
+    version: 1,
+    category: "Lead Generation",
+    label: "X Lead Discovery",
+    inputs: [mainIn()],
+    outputs: [mainOut, errorOut],
+    cardinality: "1-to-N",
+    pairedItemPolicy: "fanOut",
+    settings: SETTINGS_ACTION,
+    capabilities: CAP_ACTION,
+    isSideEffecting: true,
+    params: [],
+    dirtyTriggers: ["params", "edges", "pin", "disabled"],
+    edgeCases: [
+      "Discover public X/Twitter opportunity posts",
+      "Independent of LinkedIn and Meta Lead Discovery executors",
+      "Official X API is capability-gated until a Bearer credential exists",
     ],
   },
 };

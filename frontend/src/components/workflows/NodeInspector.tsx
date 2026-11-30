@@ -28,6 +28,7 @@ type Props = {
   onChange: (patch: WorkflowNodeData) => void;
   workspaceId?: string;
   workflowId?: string;
+  workflowTimezone?: string;
   workflowStatus?: WorkflowStatus;
   configTab?: "parameters" | "settings";
   runInput?: string;
@@ -50,6 +51,7 @@ export function NodeInspector({
   onChange,
   workspaceId,
   workflowId,
+  workflowTimezone,
   workflowStatus,
   configTab = "parameters",
   runInput = "",
@@ -131,6 +133,8 @@ export function NodeInspector({
   const paramContext: ParameterRenderContext = {
     workspaceId,
     workflowId,
+    workflowTimezone,
+    workflowStatus,
     nodeId,
     previewContext,
     documents: textDocuments,

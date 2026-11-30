@@ -29,18 +29,26 @@ import {
   resolveLinkedInLeadOutputPresentation,
   type LinkedInLeadReadableBlock,
 } from "./linkedinLeadOutputPresentation";
+import {
+  isLeadDiscoveryOutputJson,
+  resolveLeadDiscoveryOutputPresentation,
+  type LeadDiscoveryReadableBlock,
+} from "./leadDiscoveryOutputPresentation";
 
 export type OutputPresentationProvider =
   | "instagram"
   | "meta_ads"
   | "facebook_page"
-  | "linkedin_lead_discovery";
+  | "linkedin_lead_discovery"
+  | "meta_lead_discovery"
+  | "x_lead_discovery";
 
 export type OutputReadableBlock =
   | InstagramReadableBlock
   | MetaAdsReadableBlock
   | FacebookPageReadableBlock
-  | LinkedInLeadReadableBlock;
+  | LinkedInLeadReadableBlock
+  | LeadDiscoveryReadableBlock;
 
 type PresentationShape =
   | "root"
@@ -84,6 +92,10 @@ export type ResolvedOutputPresentation =
   | (PresentationBase & {
       provider: "linkedin_lead_discovery";
       blocks: LinkedInLeadReadableBlock[];
+    })
+  | (PresentationBase & {
+      provider: "meta_lead_discovery" | "x_lead_discovery";
+      blocks: LeadDiscoveryReadableBlock[];
     });
 
 const WRAPPER_KEYS = ["result", "data", "output", "items"] as const;
@@ -248,6 +260,27 @@ function buildLinkedInLeadResolved(
   };
 }
 
+function buildLeadDiscoveryResolved(
+  items: Record<string, unknown>[],
+  shape: PresentationShape,
+  original: unknown
+): ResolvedOutputPresentation | null {
+  if (!items.length || !items.every((row) => isLeadDiscoveryOutputJson(row))) {
+    return null;
+  }
+  const resolved = resolveLeadDiscoveryOutputPresentation({ items });
+  if (!resolved?.blocks?.length) return null;
+  return {
+    provider: resolved.provider,
+    items,
+    workflowItems: toWorkflowItems(items),
+    shape,
+    original,
+    blocks: resolved.blocks,
+    summaryText: resolved.summaryText,
+  };
+}
+
 function buildResolved(
   items: Record<string, unknown>[],
   shape: PresentationShape,
@@ -258,7 +291,8 @@ function buildResolved(
     buildInstagramResolved(items, shape, original) ||
     buildMetaAdsResolved(items, shape, original, outputEnvelope) ||
     buildFacebookPageResolved(items, shape, original) ||
-    buildLinkedInLeadResolved(items, shape, original)
+    buildLinkedInLeadResolved(items, shape, original) ||
+    buildLeadDiscoveryResolved(items, shape, original)
   );
 }
 
@@ -335,7 +369,8 @@ export function resolveOutputPresentation(
     isInstagramOutputJson(json) ||
     isMetaAdsOutputJson(json) ||
     isFacebookPageOutputJson(json) ||
-    isLinkedInLeadOutputJson(json)
+    isLinkedInLeadOutputJson(json) ||
+    isLeadDiscoveryOutputJson(json)
   ) {
     return buildResolved([json], "root", value);
   }
@@ -370,7 +405,8 @@ export function resolveOutputPresentation(
       (isInstagramOutputJson(nestedJson) ||
         isMetaAdsOutputJson(nestedJson) ||
         isFacebookPageOutputJson(nestedJson) ||
-        isLinkedInLeadOutputJson(nestedJson))
+        isLinkedInLeadOutputJson(nestedJson) ||
+        isLeadDiscoveryOutputJson(nestedJson))
     ) {
       return buildResolved([nestedJson], key, value);
     }

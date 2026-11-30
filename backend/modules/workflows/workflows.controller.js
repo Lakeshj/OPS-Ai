@@ -256,6 +256,52 @@ const getLinkedInLeadDiscoveryCatalog = asyncHandler(async (req, res) => {
   res.json(getCatalog());
 });
 
+const getMetaLeadDiscoveryCatalog = asyncHandler(async (req, res) => {
+  const {
+    getMetaLeadDiscoveryCatalog: getCatalog,
+  } = require("../../services/workflowMetaLeadDiscovery.service");
+  res.json(getCatalog());
+});
+
+const getXLeadDiscoveryCatalog = asyncHandler(async (req, res) => {
+  const {
+    getXLeadDiscoveryCatalog: getCatalog,
+  } = require("../../services/workflowXLeadDiscovery.service");
+  res.json(getCatalog());
+});
+
+const getLeadDiscoveryApifyUsage = asyncHandler(async (req, res) => {
+  const credentials = require("./credentials.service");
+  let credential = null;
+  const credentialId = String(req.query?.credentialId || "").trim();
+  const workspaceId = String(req.query?.workspaceId || "").trim();
+  const forceRefresh =
+    String(req.query?.refresh || "").trim() === "1" ||
+    String(req.query?.forceRefresh || "").trim() === "1";
+  const product = String(req.query?.product || "meta").trim().toLowerCase();
+  if (credentialId && workspaceId) {
+    credential = await credentials.getForWorkspace(credentialId, workspaceId);
+  }
+  try {
+    const svc =
+      product === "x"
+        ? require("../../services/workflowXLeadDiscovery.service")
+        : require("../../services/workflowMetaLeadDiscovery.service");
+    const status = await svc.getApifyUsageStatus(credential, { forceRefresh });
+    res.json(status);
+  } catch (err) {
+    res.status(200).json({
+      available: false,
+      connected: false,
+      reason: err?.message || "Usage status unavailable.",
+      code: err?.code || null,
+      free: null,
+      paid: null,
+      sharedAllowance: true,
+    });
+  }
+});
+
 const getLinkedInLeadDiscoveryUsage = asyncHandler(async (req, res) => {
   const {
     getProviderUsageStatus,
@@ -1352,6 +1398,9 @@ module.exports = {
   getFacebookPageOAuthStatus,
   getLinkedInLeadDiscoveryCatalog,
   getLinkedInLeadDiscoveryUsage,
+  getMetaLeadDiscoveryCatalog,
+  getXLeadDiscoveryCatalog,
+  getLeadDiscoveryApifyUsage,
   testLinkedInNativeFeed,
   testLinkedInPerigon,
   startInstagramOAuth,

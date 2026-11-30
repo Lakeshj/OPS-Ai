@@ -209,7 +209,24 @@ export const workflowsApi = {
       previews: Array<{
         ruleId: string;
         timezone: string;
-        occurrences: Array<{ iso: string; label: string }>;
+        description?: string;
+        occurrences: Array<{
+          iso: string;
+          label: string;
+          weekday?: string;
+          date?: string;
+          time?: string;
+          timezone?: string;
+        }>;
+      }>;
+      nextRuns?: Array<{
+        iso: string;
+        label: string;
+        weekday?: string;
+        date?: string;
+        time?: string;
+        timezone?: string;
+        ruleId?: string;
       }>;
       count: number;
     }>(`/workflows/${workflowId}/nodes/${nodeId}/schedule-preview`, payload),
@@ -636,6 +653,79 @@ export const workflowCredentialsApi = {
     }>("/workflows/linkedin-lead-discovery/catalog", {
       skipUnauthorizedHandler: true,
     }),
+
+  getMetaLeadDiscoveryCatalog: () =>
+    apiClient.get<{
+      operations: Array<{ id: string; label: string }>;
+      platforms?: Array<{ id: string; label: string }>;
+      providers: Array<{
+        id: string;
+        label: string;
+        supported?: boolean;
+        reason?: string;
+      }>;
+      library: {
+        categories: Array<{
+          id: string;
+          label: string;
+          keywordCount?: number;
+          keywords: string[];
+        }>;
+        intentVariations?: Array<{ id: string; label: string }>;
+      };
+    }>("/workflows/meta-lead-discovery/catalog", {
+      skipUnauthorizedHandler: true,
+    }),
+
+  getXLeadDiscoveryCatalog: () =>
+    apiClient.get<{
+      operations: Array<{ id: string; label: string }>;
+      providers: Array<{
+        id: string;
+        label: string;
+        supported?: boolean;
+        reason?: string;
+      }>;
+      library: {
+        categories: Array<{
+          id: string;
+          label: string;
+          keywordCount?: number;
+          keywords: string[];
+        }>;
+        intentVariations?: Array<{ id: string; label: string }>;
+      };
+    }>("/workflows/x-lead-discovery/catalog", {
+      skipUnauthorizedHandler: true,
+    }),
+
+  getLeadDiscoveryApifyUsage: (args: {
+    credentialId: string;
+    workspaceId: string;
+    product?: "meta" | "x";
+    refresh?: boolean;
+  }) => {
+    const params = new URLSearchParams({
+      credentialId: args.credentialId,
+      workspaceId: args.workspaceId,
+      product: args.product || "meta",
+    });
+    if (args.refresh) params.set("refresh", "1");
+    return apiClient.get<{
+      available: boolean;
+      connected?: boolean;
+      reason?: string;
+      sharedAllowance?: boolean;
+      free: {
+        usedUsd?: number;
+        limitUsd?: number;
+        usedPercent?: number | null;
+      } | null;
+      paid: unknown;
+    }>(`/workflows/lead-discovery/apify-usage?${params}`, {
+      skipUnauthorizedHandler: true,
+    });
+  },
 
   testLinkedInNativeFeed: (args: {
     feedUrl: string;

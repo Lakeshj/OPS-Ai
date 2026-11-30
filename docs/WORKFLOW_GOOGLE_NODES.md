@@ -142,6 +142,8 @@ Get spreadsheet, read/append/update rows, **append or update rows** (match on a 
 
 **Append or Update:** set `matchColumn` to an existing header (e.g. `Source Post ID`). Matching keys update that row; new keys append below. Plain **Append rows** is unchanged.
 
+**Header initialization (M10.3.16):** When Header row is on, Append / Append or Update inspect the target range first. An empty table gets headers once (from column mapping titles, or incoming field names if unmapped) and then data underneath. Existing matching headers are left in place. Data without a recognizable header row is rejected without overwrite. Empty incoming items write nothing. Same-tab writes are serialized in-process so two runs cannot both seed headers.
+
 LinkedIn Lead Discovery already emits one WorkflowItem per post — wire Trigger → LinkedIn Lead Discovery → Google Sheets with column mapping. Do not concatenate `items` + `result` + `__callableReturnItems`.
 
 ## Security

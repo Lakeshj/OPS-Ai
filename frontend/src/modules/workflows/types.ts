@@ -62,6 +62,8 @@ export type WorkflowNodeType =
   | "instagram"
   | "facebookPage"
   | "linkedinLeadDiscovery"
+  | "metaLeadDiscovery"
+  | "xLeadDiscovery"
   | "gmail"
   | "gmailTrigger"
   | "googleSheets"
@@ -75,6 +77,7 @@ export interface WorkflowSetMapping {
 
 /** n8n-aligned discriminator; legacy alias `field` still accepted in engine */
 export type ScheduleTriggerInterval =
+  | "once"
   | "seconds"
   | "minutes"
   | "hours"
@@ -111,6 +114,8 @@ export interface ScheduleRule {
   cronExpression?: string;
   /** Legacy alias */
   expression?: string;
+  /** Local ISO datetime for triggerInterval === "once" (interpreted in node timezone) */
+  runAt?: string;
   /** ISO anchor for every-N-weeks/months/days recurrence phase */
   recurrenceAnchor?: string;
 }
@@ -562,6 +567,8 @@ export interface WorkflowNodeData {
   postUrl?: string;
   apifyCredentialId?: string;
   apifyBillingMode?: string;
+  /** Meta Lead Discovery: facebook | instagram | both */
+  metaPlatform?: string;
   /** OpsAi Native collection source */
   nativeSource?:
     | "perigon"

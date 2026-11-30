@@ -57,6 +57,7 @@ import { MetaAdAccountField } from "./MetaAdAccountField";
 import { FacebookPagePickerField } from "./FacebookPagePickerField";
 import { FacebookPagePostPickerField } from "./FacebookPagePostPickerField";
 import { LinkedInLeadDiscoveryFields } from "./LinkedInLeadDiscoveryFields";
+import { LeadDiscoveryFields } from "./LeadDiscoveryFields";
 import { MetaAdsFiltersField } from "./MetaAdsFiltersField";
 import type { KeywordAssistant, WorkspaceDocument } from "@/modules/shared/types";
 import type { GoogleAdsSourceNodeRef } from "@/modules/workflows/googleAdsMcpSource";
@@ -64,6 +65,8 @@ import type { GoogleAdsSourceNodeRef } from "@/modules/workflows/googleAdsMcpSou
 export type ParameterRenderContext = {
   workspaceId?: string;
   workflowId?: string;
+  workflowTimezone?: string;
+  workflowStatus?: string;
   nodeId: string | null;
   previewContext?: FieldPreviewContext;
   documents?: WorkspaceDocument[];
@@ -346,6 +349,28 @@ function renderSpecial(
           workspaceId={context.workspaceId}
         />
       );
+    case "metaLeadDiscoveryFields":
+      return (
+        <LeadDiscoveryFields
+          key={param.name}
+          kind="meta"
+          param={param}
+          values={values}
+          onChange={onChange}
+          workspaceId={context.workspaceId}
+        />
+      );
+    case "xLeadDiscoveryFields":
+      return (
+        <LeadDiscoveryFields
+          key={param.name}
+          kind="x"
+          param={param}
+          values={values}
+          onChange={onChange}
+          workspaceId={context.workspaceId}
+        />
+      );
     case "metaAdsFilters":
       return (
         <MetaAdsFiltersField
@@ -410,6 +435,7 @@ function renderSpecial(
           legacyCron={String(values.cron || "")}
           workflowId={context.workflowId}
           nodeId={context.nodeId || undefined}
+          workflowStatus={context.workflowStatus}
           onChange={(scheduleRules) => onChange({ ...values, scheduleRules })}
           onTimezoneChange={(timezone) => onChange({ ...values, timezone })}
         />

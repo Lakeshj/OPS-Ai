@@ -106,6 +106,7 @@ import {
   writeClipboard,
 } from "@/modules/workflows/workflowClipboard";
 import { workflowsApi, workflowCredentialsApi } from "@/modules/workflows/api";
+import { resolveInitialScheduleTimezone } from "@/modules/workflows/timezoneOptions";
 import {
   isAuxiliaryEdge,
   validateTypedConnection,
@@ -243,6 +244,8 @@ const nodeTypes = {
   instagram: WorkflowNode,
   facebookPage: WorkflowNode,
   linkedinLeadDiscovery: WorkflowNode,
+  metaLeadDiscovery: WorkflowNode,
+  xLeadDiscovery: WorkflowNode,
   gmail: WorkflowNode,
   gmailTrigger: WorkflowNode,
   googleSheets: WorkflowNode,
@@ -424,7 +427,10 @@ function formatStepOutput(output: unknown): string {
   return formatStepOutputRaw(output);
 }
 
-const defaultDataForType = (type: WorkflowNodeType): WorkflowNodeData => {
+const defaultDataForType = (
+  type: WorkflowNodeType,
+  timezone?: string
+): WorkflowNodeData => {
   switch (type) {
     case "ai":
       return {
@@ -511,8 +517,16 @@ const defaultDataForType = (type: WorkflowNodeType): WorkflowNodeData => {
       return {
         label: "Schedule",
         nodeType: "schedule",
-        cron: "0 9 * * 1-5",
-        timezone: "UTC",
+        timezone: timezone || "UTC",
+        scheduleRules: [
+          {
+            triggerInterval: "days",
+            field: "days",
+            daysInterval: 1,
+            triggerAtHour: 9,
+            triggerAtMinute: 0,
+          },
+        ],
       };
     case "webhook":
       return {
@@ -738,6 +752,43 @@ const defaultDataForType = (type: WorkflowNodeType): WorkflowNodeData => {
         limit: 25,
         after: "",
       };
+    case "metaLeadDiscovery":
+      return {
+        label: "Meta Lead Discovery",
+        nodeType: "metaLeadDiscovery",
+        operation: "discover_by_category",
+        dataProvider: "apify",
+        metaPlatform: "facebook",
+        categoryIds: [],
+        customKeywords: [],
+        additionalKeywords: [],
+        excludeKeywords: [],
+        intentExpansion: false,
+        sortBy: "recent",
+        publicationPeriod: "past-week",
+        maxResults: 25,
+        postUrl: "",
+        apifyBillingMode: "free",
+        apifyCredentialId: "",
+      };
+    case "xLeadDiscovery":
+      return {
+        label: "X Lead Discovery",
+        nodeType: "xLeadDiscovery",
+        operation: "discover_by_category",
+        dataProvider: "apify",
+        categoryIds: [],
+        customKeywords: [],
+        additionalKeywords: [],
+        excludeKeywords: [],
+        intentExpansion: false,
+        sortBy: "recent",
+        publicationPeriod: "past-week",
+        maxResults: 25,
+        postUrl: "",
+        apifyBillingMode: "free",
+        apifyCredentialId: "",
+      };
     case "linkedinLeadDiscovery":
       return {
         label: "LinkedIn Lead Discovery",
@@ -797,9 +848,12 @@ const defaultDataForType = (type: WorkflowNodeType): WorkflowNodeData => {
   }
 };
 
-const dataFromLibraryNode = (node: LibraryNode): WorkflowNodeData => {
+const dataFromLibraryNode = (
+  node: LibraryNode,
+  timezone?: string
+): WorkflowNodeData => {
   const engineType = resolveEngineType(node);
-  const base = defaultDataForType(engineType);
+  const base = defaultDataForType(engineType, timezone);
   return applyLibraryNodePreset(
     {
       ...base,
@@ -1892,8 +1946,14 @@ function WorkflowCanvasInner({
       };
       const data =
         engineType === "switch"
-          ? normalizeSwitchRules(dataFromLibraryNode(libraryNode), id)
-          : dataFromLibraryNode(libraryNode);
+          ? normalizeSwitchRules(dataFromLibraryNode(
+            libraryNode,
+            resolveInitialScheduleTimezone(workflowSettings?.timezone)
+          ), id)
+          : dataFromLibraryNode(
+            libraryNode,
+            resolveInitialScheduleTimezone(workflowSettings?.timezone)
+          );
 
       setNodes((prev) => [...prev, { id, type: engineType, position, data }]);
       setEdges((prev) => [
@@ -1940,6 +2000,7 @@ function WorkflowCanvasInner({
       openNodeDialog,
       promptNameNode,
       invalidateEditorCache,
+      workflowSettings,
     ]
   );
 
@@ -1956,8 +2017,14 @@ function WorkflowCanvasInner({
       };
       const data =
         engineType === "switch"
-          ? normalizeSwitchRules(dataFromLibraryNode(libraryNode), id)
-          : dataFromLibraryNode(libraryNode);
+          ? normalizeSwitchRules(dataFromLibraryNode(
+            libraryNode,
+            resolveInitialScheduleTimezone(workflowSettings?.timezone)
+          ), id)
+          : dataFromLibraryNode(
+            libraryNode,
+            resolveInitialScheduleTimezone(workflowSettings?.timezone)
+          );
       setNodes((prev) => [...prev, { id, type: engineType, position, data }]);
       setEdges((prev) => [
         ...prev,
@@ -1986,6 +2053,7 @@ function WorkflowCanvasInner({
       setSelected,
       openNodeDialog,
       promptNameNode,
+      workflowSettings,
     ]
   );
 
@@ -2022,7 +2090,10 @@ function WorkflowCanvasInner({
         x: target.position.x + (targetHandle === "tools" ? 40 : -40),
         y: target.position.y - 120,
       };
-      const data = dataFromLibraryNode(libraryNode);
+      const data = dataFromLibraryNode(
+            libraryNode,
+            resolveInitialScheduleTimezone(workflowSettings?.timezone)
+          );
       setNodes((prev) => [...prev, { id, type: engineType, position, data }]);
       setEdges((prev) => [
         ...prev,
@@ -2048,6 +2119,7 @@ function WorkflowCanvasInner({
       setEdges,
       setSelected,
       invalidateEditorCache,
+      workflowSettings,
     ]
   );
 
@@ -2374,7 +2446,10 @@ function WorkflowCanvasInner({
     }
 
     const engineType = (node.type || "noop") as WorkflowNodeType;
-    const reset = defaultDataForType(engineType);
+    const reset = defaultDataForType(
+      engineType,
+      resolveInitialScheduleTimezone(workflowSettings?.timezone)
+    );
     setNodes((prev) =>
       prev.map((n) =>
         n.id === id
@@ -2432,7 +2507,10 @@ function WorkflowCanvasInner({
         if (start && result) {
           pushHistory();
           const id = `aiAgent-${Date.now()}`;
-          const data = dataFromLibraryNode(libraryNode);
+          const data = dataFromLibraryNode(
+            libraryNode,
+            resolveInitialScheduleTimezone(workflowSettings?.timezone)
+          );
           const position = {
             x: (start.position.x + result.position.x) / 2,
             y: start.position.y,
@@ -2490,7 +2568,10 @@ function WorkflowCanvasInner({
         id,
         type: engineType,
         position: { x: 160 + prev.length * 36, y: 120 + prev.length * 28 },
-        data: dataFromLibraryNode(libraryNode),
+        data: dataFromLibraryNode(
+            libraryNode,
+            resolveInitialScheduleTimezone(workflowSettings?.timezone)
+          ),
       },
     ]);
     setSelected(id);

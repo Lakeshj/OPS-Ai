@@ -690,6 +690,11 @@ export function WorkflowNodeDialog({
                           onChange={onChange}
                           workspaceId={workspaceId}
                           workflowId={workflowId}
+                          workflowTimezone={
+                            typeof definition?.settings?.timezone === "string"
+                              ? definition.settings.timezone
+                              : undefined
+                          }
                           workflowStatus={workflowStatus}
                           configTab="parameters"
                           previewContext={previewContext}

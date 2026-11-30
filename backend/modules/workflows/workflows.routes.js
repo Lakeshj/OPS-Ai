@@ -44,6 +44,9 @@ const {
   listFacebookPagePostOptions,
   getLinkedInLeadDiscoveryCatalog,
   getLinkedInLeadDiscoveryUsage,
+  getMetaLeadDiscoveryCatalog,
+  getXLeadDiscoveryCatalog,
+  getLeadDiscoveryApifyUsage,
   testLinkedInNativeFeed,
   testLinkedInPerigon,
   startInstagramOAuth,
@@ -125,6 +128,9 @@ router.post(
   "/linkedin-lead-discovery/test-perigon",
   testLinkedInPerigon
 );
+router.get("/meta-lead-discovery/catalog", getMetaLeadDiscoveryCatalog);
+router.get("/x-lead-discovery/catalog", getXLeadDiscoveryCatalog);
+router.get("/lead-discovery/apify-usage", getLeadDiscoveryApifyUsage);
 router.post("/instagram-oauth/start", startInstagramOAuth);
 router.get("/instagram-oauth/status", getInstagramOAuthStatus);
 router.get("/instagram-oauth/accounts", listInstagramAccounts);

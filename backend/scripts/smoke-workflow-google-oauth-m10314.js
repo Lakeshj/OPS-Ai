@@ -138,7 +138,8 @@ const check = async (name, fn) => {
 
   console.log(`\nM10.3.14 OAuth checks passed: ${passed}`);
   console.log(process.exitCode ? "M10.3.14 OAuth FAIL" : "M10.3.14 OAuth PASS (offline)");
+  process.exit(process.exitCode || 0);
 })().catch((err) => {
   console.error(err);
-  process.exitCode = 1;
+  process.exit(1);
 });

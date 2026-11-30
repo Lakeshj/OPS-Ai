@@ -33,6 +33,15 @@ function getSemanticNodeIssues(
       if (rules.length === 0 && !String(d.cron || "").trim()) {
         issues.push("Add at least one schedule rule");
       }
+      for (const rule of rules) {
+        const interval = rule.triggerInterval || rule.field;
+        if (interval === "once" && !String(rule.runAt || "").trim()) {
+          issues.push("Run once needs a date and time");
+        }
+        if (interval === "cron" && !String(rule.cronExpression || rule.expression || "").trim()) {
+          issues.push("Custom cron needs an expression");
+        }
+      }
       break;
     }
     case "filter": {

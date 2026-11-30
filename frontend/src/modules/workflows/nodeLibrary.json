@@ -12,6 +12,7 @@
     "Communication",
     "Productivity",
     "CRM",
+    "Lead Generation",
     "Marketing",
     "SEO",
     "Cloud",
@@ -762,9 +763,9 @@
     {
       "id": "linkedin-lead-discovery",
       "name": "LinkedIn Lead Discovery",
-      "category": "Marketing",
+      "category": "Lead Generation",
       "type": "Action",
-      "description": "Discover public LinkedIn opportunity posts by service category or custom keywords.",
+      "description": "Discover public LinkedIn opportunity posts by service category or custom keywords. Not LinkedIn Page or Ads.",
       "icon": "search",
       "provider": "LinkedIn",
       "available": true,
@@ -775,6 +776,40 @@
         "lead generation linkedin",
         "linkedin posts search",
         "agency leads"
+      ]
+    },
+    {
+      "id": "meta-lead-discovery",
+      "name": "Meta Lead Discovery",
+      "category": "Lead Generation",
+      "type": "Action",
+      "description": "Discover public Facebook and Instagram opportunity posts. Not Facebook Page, Instagram Native, or Meta Ads.",
+      "icon": "search",
+      "provider": "Meta",
+      "available": true,
+      "engineType": "metaLeadDiscovery",
+      "aliases": [
+        "facebook leads",
+        "instagram leads",
+        "meta lead discovery",
+        "facebook posts search"
+      ]
+    },
+    {
+      "id": "x-lead-discovery",
+      "name": "X Lead Discovery",
+      "category": "Lead Generation",
+      "type": "Action",
+      "description": "Discover public X (Twitter) opportunity posts. Not account management or ads.",
+      "icon": "search",
+      "provider": "X",
+      "available": true,
+      "engineType": "xLeadDiscovery",
+      "aliases": [
+        "twitter leads",
+        "x leads",
+        "tweet search",
+        "twitter lead discovery"
       ]
     },
     {

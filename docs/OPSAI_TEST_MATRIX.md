@@ -16,6 +16,8 @@ Changed layer only.
 | Google Sheets M10.3.13 OAuth + LinkedIn write path | `cd backend && node scripts/smoke-workflow-google-sheets-m10313.js` (offline; no live Google/Apify) |
 | Google OAuth M10.3.14 shared repair | `cd backend && node scripts/smoke-workflow-google-oauth-m10314.js` |
 | LinkedIn include/exclude M10.3.14 | `cd backend && node scripts/smoke-workflow-linkedin-lead-m10314.js` |
+| Google Sheets M10.3.16 automatic headers | `cd backend && node scripts/smoke-workflow-google-sheets-m10316.js` |
+| Schedule Trigger M10.3.17 date/time UX | `cd backend && node scripts/smoke-workflow-schedule-m10317.js`; `cd frontend && npx tsx scripts/smoke-schedule-m10317.ts` |
 | GSC MCP plugin | `cd plugins/gsc-mcp && npm test` (or `cd backend && npm run test:gsc-mcp`) |
 | GA4 MCP plugin | `cd backend && npm run test:ga4-mcp` |
 | Google Ads MCP plugin | `cd plugins/google-ads-mcp && npm test` |

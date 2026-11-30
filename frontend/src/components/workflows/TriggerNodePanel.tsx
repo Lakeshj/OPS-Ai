@@ -24,6 +24,16 @@ function formatRuleSummary(data: WorkflowNodeData): string {
   const rules = data.scheduleRules || [];
   if (rules.length === 0 && data.cron) return `Cron: ${data.cron}`;
   if (rules.length === 0) return "No schedule rules configured yet";
+  const once = rules.filter(
+    (r) => (r.triggerInterval || r.field) === "once"
+  );
+  if (once.length === rules.length && once.length > 0) {
+    const past = once.every((r) => {
+      if (!r.runAt) return false;
+      return new Date(r.runAt).getTime() <= Date.now();
+    });
+    if (past) return `One-time schedule completed · ${data.timezone || "UTC"}`;
+  }
   return `${rules.length} rule${rules.length > 1 ? "s" : ""} · timezone ${data.timezone || "UTC"}`;
 }
 
@@ -107,16 +117,17 @@ export function TriggerNodePanel({
               {isPublished ? (
                 <p>
                   <span className="font-medium text-emerald-800 dark:text-emerald-200">
-                    Published — auto-runs on schedule.
+                    Active schedule — auto-runs when due.
                   </span>{" "}
-                  {formatRuleSummary(data)}
+                  {formatRuleSummary(data)} Unpublish to pause.
                 </p>
               ) : (
                 <p>
                   <span className="font-medium text-amber-900 dark:text-amber-100">
-                    Draft — schedule will not run automatically.
+                    Draft — schedule is paused and will not run automatically.
                   </span>{" "}
-                  Publish from the toolbar to enable timed runs.
+                  Publish from the toolbar to enable timed runs. Test trigger
+                  still works.
                 </p>
               )}
             </div>

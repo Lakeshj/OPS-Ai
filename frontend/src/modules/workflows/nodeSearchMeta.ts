@@ -191,6 +191,7 @@ export const NODE_SEARCH_META: Record<string, NodeSearchMeta> = {
 
 /** Display labels for category chips (canonical category id unchanged). */
 export const CATEGORY_DISPLAY_LABELS: Record<string, string> = {
+  "Lead Generation": "Leads",
   "Data Transformation": "Data",
   "HTTP / API": "HTTP",
   "AI Model Providers": "AI Providers",
@@ -206,5 +207,6 @@ export const PRIMARY_LIBRARY_CATEGORIES = [
   "Core",
   "Logic",
   "Data Transformation",
+  "Lead Generation",
   "AI",
 ] as const;

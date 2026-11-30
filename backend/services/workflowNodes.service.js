@@ -1725,9 +1725,15 @@ const handlers = {
   schedule: async (node, context) => {
     const { rulesToCrons, buildTestTriggerPayload } = require("../utils/scheduleRules");
     const data = node.data || {};
-    const timezone = data.timezone || "UTC";
+    const input = context.input || {};
+    const timezone =
+      input.timezone || data.timezone || "UTC";
+    const scheduledAt =
+      input.source === "schedule"
+        ? input.scheduledAt || input.firedAt || null
+        : null;
+    const payload = buildTestTriggerPayload(timezone, scheduledAt);
     const crons = rulesToCrons(data);
-    const testPayload = buildTestTriggerPayload(timezone);
     return {
       output: {
         triggered: true,
@@ -1735,10 +1741,10 @@ const handlers = {
         cron: crons[0] || null,
         crons,
         timezone,
-        input: context.input ?? {},
-        ...testPayload,
+        input,
+        ...payload,
       },
-      items: [{ json: testPayload }],
+      items: [{ json: payload }],
     };
   },
 
@@ -3327,6 +3333,18 @@ const handlers = {
       executeLinkedInLeadDiscoveryNode,
     } = require("./workflowLinkedInLeadDiscovery.service");
     return executeLinkedInLeadDiscoveryNode(node, context);
+  },
+  metaLeadDiscovery: async (node, context) => {
+    const {
+      executeMetaLeadDiscoveryNode,
+    } = require("./workflowMetaLeadDiscovery.service");
+    return executeMetaLeadDiscoveryNode(node, context);
+  },
+  xLeadDiscovery: async (node, context) => {
+    const {
+      executeXLeadDiscoveryNode,
+    } = require("./workflowXLeadDiscovery.service");
+    return executeXLeadDiscoveryNode(node, context);
   },
   gmail: async (node, context) => {
     const { executeGoogleNode } = require("./workflowGoogleNodes.service");

@@ -54,9 +54,8 @@ export const NODE_PARAMETER_SCHEMAS: Record<WorkflowNodeType, ParamDescriptor[]>
       {
         name: "timezone",
         displayName: "Timezone",
-        type: "string",
+        type: "hidden",
         default: "UTC",
-        placeholder: "UTC",
         expression: false,
       },
       {
@@ -2744,6 +2743,81 @@ export const NODE_PARAMETER_SCHEMAS: Record<WorkflowNodeType, ParamDescriptor[]>
           ],
           hide: { returnAll: [true] },
         },
+      },
+    ],
+
+    metaLeadDiscovery: [
+      {
+        name: "operation",
+        displayName: "Operation",
+        type: "options",
+        default: "discover_by_category",
+        required: true,
+        options: [
+          { name: "Discover Leads by Service Category", value: "discover_by_category" },
+          { name: "Discover Leads by Custom Keywords", value: "discover_by_custom_keywords" },
+          { name: "Search Posts", value: "search_posts" },
+          { name: "Get Post Details", value: "get_post_details" },
+        ],
+      },
+      {
+        name: "metaPlatform",
+        displayName: "Platform",
+        type: "options",
+        default: "facebook",
+        options: [
+          { name: "Facebook", value: "facebook" },
+          { name: "Instagram", value: "instagram" },
+          { name: "Both", value: "both" },
+        ],
+      },
+      {
+        name: "dataProvider",
+        displayName: "Data Provider",
+        type: "options",
+        default: "apify",
+        options: [
+          { name: "Apify (public-content actors)", value: "apify" },
+          { name: "Official Meta Graph (not available for public search)", value: "official_graph" },
+        ],
+      },
+      {
+        name: "metaLeadConfig",
+        displayName: "Lead Discovery",
+        type: "json",
+        customRenderer: "metaLeadDiscoveryFields",
+      },
+    ],
+
+    xLeadDiscovery: [
+      {
+        name: "operation",
+        displayName: "Operation",
+        type: "options",
+        default: "discover_by_category",
+        required: true,
+        options: [
+          { name: "Discover Leads by Service Category", value: "discover_by_category" },
+          { name: "Discover Leads by Custom Keywords", value: "discover_by_custom_keywords" },
+          { name: "Search Posts", value: "search_posts" },
+          { name: "Get Post Details", value: "get_post_details" },
+        ],
+      },
+      {
+        name: "dataProvider",
+        displayName: "Data Provider",
+        type: "options",
+        default: "apify",
+        options: [
+          { name: "Apify tweet scraper", value: "apify" },
+          { name: "Official X API (not configured)", value: "official_x" },
+        ],
+      },
+      {
+        name: "xLeadConfig",
+        displayName: "Lead Discovery",
+        type: "json",
+        customRenderer: "xLeadDiscoveryFields",
       },
     ],
 

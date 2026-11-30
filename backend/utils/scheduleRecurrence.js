@@ -76,15 +76,29 @@ const normalizeCanonicalRule = (rawRule, options = {}) => {
       base.cronExpression || base.expression
         ? String(base.cronExpression || base.expression).trim()
         : undefined,
+    runAt: base.runAt ? String(base.runAt).trim() : null,
     recurrenceAnchor: base.recurrenceAnchor || null,
   };
   return rule;
 };
 
+const INTERVAL_BOUNDS = {
+  seconds: { min: 1, max: 3600 },
+  minutes: { min: 1, max: 1440 },
+  hours: { min: 1, max: 168 },
+};
+
 const classifyScheduleStrategy = (rawRule) => {
   const rule = normalizeCanonicalRule(rawRule);
   const intervalType = rule.triggerInterval;
+  if (intervalType === "once") return SCHEDULE_STRATEGIES.ANCHORED;
   if (intervalType === "cron") return SCHEDULE_STRATEGIES.CRON;
+  if (intervalType === "minutes" && rule.minutesInterval > 59) {
+    return SCHEDULE_STRATEGIES.ANCHORED;
+  }
+  if (intervalType === "hours" && rule.hoursInterval > 23) {
+    return SCHEDULE_STRATEGIES.ANCHORED;
+  }
   if (intervalType === "days" && rule.daysInterval > 1) {
     return SCHEDULE_STRATEGIES.ANCHORED;
   }
@@ -111,6 +125,9 @@ const ruleToCron = (rawRule) => {
 
   if (intervalType === "cron") {
     return cronExpr || null;
+  }
+  if (intervalType === "once") {
+    return null;
   }
 
   const minute = rule.triggerAtMinute;
@@ -162,6 +179,27 @@ const validateScheduleRule = (rawRule, context = {}) => {
     return errors;
   }
 
+  if (intervalType === "once") {
+    if (!rule.runAt) {
+      errors.push("Run once requires a date and time");
+    } else {
+      try {
+        const zone = resolveTimezone(rule, context.nodeData, context.definition);
+        const runAt = DateTime.fromISO(String(rule.runAt), { zone });
+        if (!runAt.isValid) {
+          errors.push("Run once date/time is invalid");
+        } else if (context.rejectPastOnce && runAt <= DateTime.now().setZone(zone)) {
+          errors.push(
+            "Run once time is in the past. Choose a future date and time."
+          );
+        }
+      } catch (err) {
+        errors.push(err.message);
+      }
+    }
+    return errors;
+  }
+
   const intervalKeys = {
     seconds: "secondsInterval",
     minutes: "minutesInterval",
@@ -175,8 +213,15 @@ const validateScheduleRule = (rawRule, context = {}) => {
     errors.push(`Unsupported schedule interval: ${intervalType}`);
     return errors;
   }
-  if (intervalValue(rule, key) < 1) {
+  const n = intervalValue(rule, key);
+  const bounds = INTERVAL_BOUNDS[intervalType];
+  if (n < 1) {
     errors.push("Interval must be at least 1");
+  }
+  if (bounds && n > bounds.max) {
+    errors.push(
+      `Interval must be at most ${bounds.max} ${intervalType}`
+    );
   }
 
   if (intervalType !== "seconds" && intervalType !== "minutes") {
@@ -299,12 +344,12 @@ const buildLocalOccurrenceKey = (dt, zone) =>
 const buildScheduleIdempotencyKey = (
   workflowId,
   nodeId,
-  ruleId,
+  _ruleId,
   dt,
   zone
 ) => {
   const localKey = buildLocalOccurrenceKey(dt, zone);
-  return `schedule:${workflowId}:${nodeId}:${ruleId}:${localKey}:${zone}`;
+  return `schedule:${workflowId}:${nodeId}:${localKey}:${zone}`;
 };
 
 const monthHasDay = (year, month, day, zone) => {
@@ -326,9 +371,42 @@ const getNextCronOccurrence = (rule, after, zone) => {
   return DateTime.fromJSDate(next.toDate(), { zone });
 };
 
-const getNextAnchoredOccurrence = (rule, after, zone, anchorIso) => {
+const getNextOnceOccurrence = (rule, after, zone) => {
+  if (!rule.runAt) return null;
+  const runAt = DateTime.fromISO(String(rule.runAt), { zone });
+  if (!runAt.isValid) return null;
+  return runAt > after ? runAt : null;
+};
+
+const getNextIntervalOccurrence = (rule, after, zone, anchorIso, unit) => {
+  const every =
+    unit === "minutes" ? rule.minutesInterval : rule.hoursInterval;
   const anchor = toDateTime(anchorIso || after.toISO(), zone);
+  const step = {};
+  step[unit] = every;
+  if (after < anchor) {
+    return anchor;
+  }
+  const diff = after.diff(anchor, unit).as(unit);
+  const steps = Math.floor(diff / every) + 1;
+  let next = anchor.plus({ [unit]: steps * every });
+  if (next <= after) next = next.plus(step);
+  return next;
+};
+
+const getNextAnchoredOccurrence = (rule, after, zone, anchorIso) => {
   const intervalType = rule.triggerInterval;
+  if (intervalType === "once") {
+    return getNextOnceOccurrence(rule, after, zone);
+  }
+  if (intervalType === "minutes") {
+    return getNextIntervalOccurrence(rule, after, zone, anchorIso, "minutes");
+  }
+  if (intervalType === "hours") {
+    return getNextIntervalOccurrence(rule, after, zone, anchorIso, "hours");
+  }
+
+  const anchor = toDateTime(anchorIso || after.toISO(), zone);
   const hour = rule.triggerAtHour;
   const minute = rule.triggerAtMinute;
 
@@ -403,6 +481,9 @@ const getNextScheduleOccurrence = (rawRule, options = {}) => {
     options.definition
   );
   const after = toDateTime(options.after || DateTime.now(), zone);
+  if (rule.triggerInterval === "once") {
+    return getNextOnceOccurrence(rule, after, zone);
+  }
   const strategy = classifyScheduleStrategy(rule);
 
   if (strategy === SCHEDULE_STRATEGIES.CRON) {
@@ -418,7 +499,12 @@ const getNextScheduleOccurrence = (rawRule, options = {}) => {
 };
 
 const getNextScheduleOccurrences = (rawRule, options = {}) => {
-  const count = Math.max(1, Math.min(Number(options.count) || 5, 20));
+  const rule = normalizeCanonicalRule(rawRule);
+  const maxCount =
+    rule.triggerInterval === "once"
+      ? 1
+      : Math.max(1, Math.min(Number(options.count) || 5, 20));
+  const count = maxCount;
   const results = [];
   let after = options.after || DateTime.now();
   const zone = resolveTimezone(
@@ -471,7 +557,126 @@ const rulesToCrons = (nodeData = {}) => {
 };
 
 const formatOccurrencePreview = (dt, zone) =>
-  dt.setZone(zone).toFormat("MMM d, yyyy h:mm a");
+  dt.setZone(zone).toFormat("ccc, LLL d, yyyy h:mm a") + ` ${zone}`;
+
+const formatOccurrenceParts = (dt, zone) => {
+  const local = dt.setZone(zone);
+  return {
+    iso: local.toISO(),
+    label: formatOccurrencePreview(local, zone),
+    weekday: local.toFormat("cccc"),
+    date: local.toFormat("LLL d, yyyy"),
+    time: local.toFormat("h:mm a"),
+    timezone: zone,
+  };
+};
+
+const describeCronExpression = (expr) => {
+  const raw = String(expr || "").trim();
+  if (!raw) return "";
+  const parts = raw.split(/\s+/);
+  const fields = parts.length === 6 ? parts.slice(1) : parts;
+  if (fields.length < 5) return `Cron ${raw}`;
+  const [minute, hour, day, month, dow] = fields;
+  const pad = (n) => String(n).padStart(2, "0");
+  const time =
+    hour !== "*" && minute !== "*" && !String(hour).includes("/")
+      ? `${pad(hour)}:${pad(minute)}`
+      : null;
+  if (day === "*" && month === "*" && dow === "*" && time) {
+    return `Every day at ${time}`;
+  }
+  if (day === "*" && month === "*" && dow !== "*" && time) {
+    const names = {
+      0: "Sunday",
+      1: "Monday",
+      2: "Tuesday",
+      3: "Wednesday",
+      4: "Thursday",
+      5: "Friday",
+      6: "Saturday",
+      7: "Sunday",
+    };
+    const days = String(dow)
+      .split(",")
+      .map((d) => {
+        if (d.includes("-")) {
+          const [a, b] = d.split("-");
+          return `${names[a] || a}–${names[b] || b}`;
+        }
+        return names[d] || d;
+      })
+      .join(", ");
+    return `${days} at ${time}`;
+  }
+  if (String(minute).startsWith("*/") && hour === "*" && day === "*") {
+    return `Every ${minute.slice(2)} minutes`;
+  }
+  if (String(hour).startsWith("*/") && day === "*") {
+    return `Every ${hour.slice(2)} hours at minute ${minute}`;
+  }
+  return `Cron ${raw}`;
+};
+
+const describeScheduleRule = (rawRule, nodeData = {}, definition = {}) => {
+  const rule = normalizeCanonicalRule(rawRule);
+  const zone = resolveTimezone(rule, nodeData, definition);
+  const interval = rule.triggerInterval;
+  if (interval === "once") {
+    if (!rule.runAt) return "Run once (date not set)";
+    const runAt = DateTime.fromISO(String(rule.runAt), { zone });
+    if (!runAt.isValid) return "Run once (invalid date)";
+    if (runAt <= DateTime.now().setZone(zone)) {
+      return `Run once — completed or past (${formatOccurrencePreview(runAt, zone)})`;
+    }
+    return `Run once at ${formatOccurrencePreview(runAt, zone)}`;
+  }
+  if (interval === "days" && rule.daysInterval === 1) {
+    return `Daily at ${String(rule.triggerAtHour).padStart(2, "0")}:${String(rule.triggerAtMinute).padStart(2, "0")} (${zone})`;
+  }
+  if (interval === "weeks") {
+    const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const days = (rule.triggerAtDay || [])
+      .map((d) => names[d] || d)
+      .join(", ");
+    return `Weekly on ${days || "—"} at ${String(rule.triggerAtHour).padStart(2, "0")}:${String(rule.triggerAtMinute).padStart(2, "0")} (${zone})`;
+  }
+  if (interval === "months") {
+    return `Monthly on day ${rule.triggerAtDayOfMonth} at ${String(rule.triggerAtHour).padStart(2, "0")}:${String(rule.triggerAtMinute).padStart(2, "0")} (${zone}). Months without that day are skipped.`;
+  }
+  if (interval === "minutes") {
+    return `Every ${rule.minutesInterval} minute(s), aligned from the hour (${zone})`;
+  }
+  if (interval === "hours") {
+    return `Every ${rule.hoursInterval} hour(s) at minute ${rule.triggerAtMinute} (${zone})`;
+  }
+  if (interval === "cron") {
+    return describeCronExpression(rule.cronExpression);
+  }
+  if (interval === "seconds") {
+    return `Every ${rule.secondsInterval} second(s)`;
+  }
+  if (interval === "days") {
+    return `Every ${rule.daysInterval} days at ${String(rule.triggerAtHour).padStart(2, "0")}:${String(rule.triggerAtMinute).padStart(2, "0")} (${zone})`;
+  }
+  return `${interval} (${zone})`;
+};
+
+const mergeOccurrencePreviews = (entries, limit = 5) => {
+  const seen = new Set();
+  const out = [];
+  const sorted = [...entries].sort((a, b) =>
+    String(a.iso).localeCompare(String(b.iso))
+  );
+  for (const entry of sorted) {
+    const key = `${entry.iso}|${entry.timezone}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+    if (out.length >= limit) break;
+  }
+  return out;
+};
 
 module.exports = {
   SCHEDULE_STRATEGIES,
@@ -490,7 +695,12 @@ module.exports = {
   getNextScheduleOccurrences,
   ensureRecurrenceAnchors,
   formatOccurrencePreview,
+  formatOccurrenceParts,
+  describeCronExpression,
+  describeScheduleRule,
+  mergeOccurrencePreviews,
   computeBoundedDelayMs,
   buildLocalOccurrenceKey,
   buildScheduleIdempotencyKey,
+  INTERVAL_BOUNDS,
 };

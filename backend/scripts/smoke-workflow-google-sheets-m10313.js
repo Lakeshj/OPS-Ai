@@ -309,7 +309,8 @@ const fixturePath = path.join(
 
   console.log(`\nM10.3.13 checks passed: ${passed}`);
   console.log(process.exitCode ? "M10.3.13 FAIL" : "M10.3.13 PASS (offline)");
+  process.exit(process.exitCode || 0);
 })().catch((err) => {
   console.error(err);
-  process.exitCode = 1;
+  process.exit(1);
 });

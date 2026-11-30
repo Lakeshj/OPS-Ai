@@ -4,7 +4,9 @@ const {
   validateScheduleNodeData,
   ensureRecurrenceAnchors,
   getNextScheduleOccurrences,
-  formatOccurrencePreview,
+  formatOccurrenceParts,
+  describeScheduleRule,
+  mergeOccurrencePreviews,
   normalizeScheduleNodeData,
   resolveTimezone,
 } = require("../../utils/scheduleRecurrence");
@@ -72,6 +74,8 @@ const ALLOWED_NODE_TYPES = new Set([
   "instagram",
   "facebookPage",
   "linkedinLeadDiscovery",
+  "metaLeadDiscovery",
+  "xLeadDiscovery",
   "gmail",
   "gmailTrigger",
   "googleSheets",
@@ -245,6 +249,18 @@ const validateDefinition = (definition) => {
         sanitizeLinkedInLeadDiscoveryNodeData,
       } = require("../../services/workflowLinkedInLeadDiscovery.service");
       node.data = sanitizeLinkedInLeadDiscoveryNodeData(node.data);
+    }
+    if (type === "metaLeadDiscovery" && node.data) {
+      const {
+        sanitizeMetaLeadDiscoveryNodeData,
+      } = require("../../services/workflowMetaLeadDiscovery.service");
+      node.data = sanitizeMetaLeadDiscoveryNodeData(node.data);
+    }
+    if (type === "xLeadDiscovery" && node.data) {
+      const {
+        sanitizeXLeadDiscoveryNodeData,
+      } = require("../../services/workflowXLeadDiscovery.service");
+      node.data = sanitizeXLeadDiscoveryNodeData(node.data);
     }
   }
   const switchErrors = validateSwitchEdges(definition);
@@ -1601,25 +1617,41 @@ const previewScheduleOccurrences = async (workflowId, body, authUser) => {
   }
 
   const count = Math.min(Number(body?.count) || 5, 10);
+  const merged = [];
   const previews = (data.scheduleRules || []).map((rule) => {
     const zone = resolveTimezone(rule, data, definition);
+    const ruleCount = rule.triggerInterval === "once" ? 1 : count;
     const occurrences = getNextScheduleOccurrences(rule, {
-      count,
+      count: ruleCount,
       nodeData: data,
       definition,
       anchor: rule.recurrenceAnchor,
     });
+    const parts = occurrences.map((dt) => ({
+      ...formatOccurrenceParts(dt, zone),
+      ruleId: rule.id,
+    }));
+    merged.push(...parts);
     return {
       ruleId: rule.id,
       timezone: zone,
-      occurrences: occurrences.map((dt) => ({
-        iso: dt.toISO(),
-        label: formatOccurrencePreview(dt, zone),
+      description: describeScheduleRule(rule, data, definition),
+      occurrences: parts.map((p) => ({
+        iso: p.iso,
+        label: p.label,
+        weekday: p.weekday,
+        date: p.date,
+        time: p.time,
+        timezone: p.timezone,
       })),
     };
   });
 
-  return { previews, count };
+  return {
+    previews,
+    nextRuns: mergeOccurrencePreviews(merged, count),
+    count,
+  };
 };
 
 const cancelRun = async (runId, authUser) => {

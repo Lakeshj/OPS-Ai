@@ -1250,6 +1250,170 @@ const isBlankWriteItem = (it) => {
 const writableItems = (allItems) =>
   (Array.isArray(allItems) ? allItems : []).filter((it) => !isBlankWriteItem(it));
 
+/** Serialize writes to the same spreadsheet+tab so two runs cannot both seed headers. */
+const sheetWriteLocks = new Map();
+
+const withSheetWriteLock = async (key, fn) => {
+  const prev = sheetWriteLocks.get(key) || Promise.resolve();
+  let unlock = () => {};
+  const held = new Promise((resolve) => {
+    unlock = resolve;
+  });
+  sheetWriteLocks.set(key, prev.then(() => held));
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    unlock();
+  }
+};
+
+const rowIsBlank = (row) =>
+  !Array.isArray(row) ||
+  row.every((cell) => String(cell == null ? "" : cell).trim() === "");
+
+const sheetValuesAreEmpty = (values) =>
+  !Array.isArray(values) || values.length === 0 || values.every(rowIsBlank);
+
+const normalizeHeaderName = (value) => String(value == null ? "" : value).trim();
+
+/**
+ * Headers for a write: mapped titles when configured, else incoming field names.
+ * Skips internal `_` keys. Not provider-specific.
+ */
+const deriveWriteHeaders = (writeItems, columnMappings, columnOrder) => {
+  const mappings = Array.isArray(columnMappings) ? columnMappings : [];
+  if (mappings.length) {
+    return mappings.map((m) => normalizeHeaderName(m.header)).filter(Boolean);
+  }
+  const ordered = parseList(columnOrder);
+  if (ordered.length) return ordered;
+  const keys = [];
+  const seen = new Set();
+  for (const it of Array.isArray(writeItems) ? writeItems : []) {
+    const payload = itemPayload(it) || {};
+    if (!payload || typeof payload !== "object") continue;
+    for (const key of Object.keys(payload)) {
+      if (!key || key.startsWith("_")) continue;
+      const id = key.toLowerCase();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      keys.push(key);
+    }
+  }
+  return keys;
+};
+
+const headerRowMatchesExpected = (row, expectedHeaders) => {
+  const cells = (Array.isArray(row) ? row : [])
+    .map((c) => normalizeHeaderName(c).toLowerCase())
+    .filter(Boolean);
+  if (!cells.length) return false;
+  const expected = (expectedHeaders || [])
+    .map((h) => normalizeHeaderName(h).toLowerCase())
+    .filter(Boolean);
+  if (!expected.length) {
+    return cells.every(
+      (c) => c.length <= 80 && !/^https?:\/\//i.test(c)
+    );
+  }
+  const expectedSet = new Set(expected);
+  return cells.some((c) => expectedSet.has(c));
+};
+
+/**
+ * empty | headers | data_without_headers | no_header_mode
+ */
+const classifySheetHeaderState = ({
+  values,
+  expectedHeaders,
+  hasHeaderRow,
+}) => {
+  if (!hasHeaderRow) {
+    return { kind: "no_header_mode", headers: [] };
+  }
+  if (sheetValuesAreEmpty(values)) {
+    return { kind: "empty", headers: [] };
+  }
+  const first = values[0] || [];
+  if (headerRowMatchesExpected(first, expectedHeaders)) {
+    return {
+      kind: "headers",
+      headers: (first || []).map((h, i) =>
+        normalizeHeaderName(h) || `col${i + 1}`
+      ),
+    };
+  }
+  return { kind: "data_without_headers", headers: [] };
+};
+
+const dataMatrixForHeaders = (
+  writeItems,
+  headers,
+  columnMappings,
+  valueInputMode
+) => {
+  const mappings = Array.isArray(columnMappings) && columnMappings.length
+    ? columnMappings
+    : (headers || []).map((h) => ({ header: h, path: h }));
+  return (writeItems || []).map((it) => {
+    const payload = itemPayload(it) || {};
+    const mapped = resolveMappedRow(payload, mappings, valueInputMode);
+    return headers.map((h) => {
+      if (mapped[h] != null && mapped[h] !== "") return mapped[h];
+      const alt = Object.keys(mapped).find(
+        (k) => String(k).toLowerCase() === String(h).toLowerCase()
+      );
+      if (alt != null && mapped[alt] != null && mapped[alt] !== "") {
+        return mapped[alt];
+      }
+      return toSheetCell(getPathValue(payload, h), { valueInputMode });
+    });
+  });
+};
+
+const fetchSheetValues = async ({
+  credentialId,
+  workspaceId,
+  spreadsheetId,
+  range,
+}) => {
+  const res = await googleApiRequest({
+    credentialId,
+    workspaceId,
+    requiredType: "google_sheets",
+    url: `${sheetsValuesUrl(spreadsheetId, range)}?valueRenderOption=UNFORMATTED_VALUE`,
+    method: "GET",
+  });
+  return Array.isArray(res.body?.values) ? res.body.values : [];
+};
+
+const writeHeaderRow = async ({
+  credentialId,
+  workspaceId,
+  spreadsheetId,
+  sheet,
+  headers,
+  valueInputMode,
+}) => {
+  const safeHeaders = headers.map((h) =>
+    toSheetCell(h, { valueInputMode })
+  );
+  const endCol = columnIndexToLetter(Math.max(safeHeaders.length, 1) - 1);
+  const headerRange = sheet
+    ? `${sheet}!A1:${endCol}1`
+    : `A1:${endCol}1`;
+  await googleApiRequest({
+    credentialId,
+    workspaceId,
+    requiredType: "google_sheets",
+    url: `${sheetsValuesUrl(spreadsheetId, headerRange)}?valueInputOption=${encodeURIComponent(valueInputMode)}`,
+    method: "PUT",
+    body: { values: [safeHeaders] },
+  });
+  return safeHeaders;
+};
+
 const runSheets = async (node, context, item, allItems) => {
   const data = node.data || {};
   const credentialId = requireCredential(data);
@@ -1358,32 +1522,90 @@ const runSheets = async (node, context, item, allItems) => {
     };
   }
 
-  const values = itemsToMatrix(
+  const lockKey = `${spreadsheetId}::${sheet || ""}::${rangePart}`;
+  const expectedHeaders = deriveWriteHeaders(
     writeItems,
-    false,
-    parseList(data.columnOrder),
-    matrixOpts
+    columnMappings,
+    data.columnOrder
   );
 
   if (operation === "appendRows") {
-    const res = await googleApiRequest({
-      credentialId,
-      workspaceId: context.workspaceId,
-      requiredType: "google_sheets",
-      url: `${sheetsValuesUrl(spreadsheetId, range)}:append?valueInputOption=${encodeURIComponent(valueInputMode)}`,
-      method: "POST",
-      body: { values },
+    return withSheetWriteLock(lockKey, async () => {
+      let headersWritten = false;
+      let headers = expectedHeaders;
+      if (hasHeaderRow) {
+        const existingValues = await fetchSheetValues({
+          credentialId,
+          workspaceId: context.workspaceId,
+          spreadsheetId,
+          range,
+        });
+        const state = classifySheetHeaderState({
+          values: existingValues,
+          expectedHeaders,
+          hasHeaderRow,
+        });
+        if (state.kind === "data_without_headers") {
+          const err = new Error(
+            "This sheet already has data but no matching header row. Add a header row that matches the column mapping, or use an empty tab. Existing rows were not changed."
+          );
+          err.code = "GOOGLE_SHEETS_HEADERS";
+          throw err;
+        }
+        if (state.kind === "empty") {
+          if (!expectedHeaders.length) {
+            const err = new Error(
+              "No column headers could be derived. Configure column mapping, then run again."
+            );
+            err.code = "GOOGLE_SHEETS_HEADERS";
+            throw err;
+          }
+          headers = await writeHeaderRow({
+            credentialId,
+            workspaceId: context.workspaceId,
+            spreadsheetId,
+            sheet,
+            headers: expectedHeaders,
+            valueInputMode,
+          });
+          headersWritten = true;
+        } else if (state.kind === "headers") {
+          headers = state.headers;
+        }
+      }
+      const values = hasHeaderRow
+        ? dataMatrixForHeaders(
+            writeItems,
+            headers,
+            columnMappings,
+            valueInputMode
+          )
+        : itemsToMatrix(
+            writeItems,
+            false,
+            parseList(data.columnOrder),
+            matrixOpts
+          );
+      const res = await googleApiRequest({
+        credentialId,
+        workspaceId: context.workspaceId,
+        requiredType: "google_sheets",
+        url: `${sheetsValuesUrl(spreadsheetId, range)}:append?valueInputOption=${encodeURIComponent(valueInputMode)}`,
+        method: "POST",
+        body: { values },
+      });
+      return {
+        items: writeItems.map((it) => ({ json: itemPayload(it) || {} })),
+        output: {
+          spreadsheetId,
+          range,
+          updatedRange: res.body?.updates?.updatedRange || null,
+          appended: writeItems.length,
+          headersWritten,
+        },
+        resolved: { credentialId, valueInputMode, headersWritten },
+      };
     });
-    return {
-      items: writeItems.map((it) => ({ json: itemPayload(it) || {} })),
-      output: {
-        spreadsheetId,
-        range,
-        updatedRange: res.body?.updates?.updatedRange || null,
-        appended: writeItems.length,
-      },
-      resolved: { credentialId, valueInputMode },
-    };
   }
 
   if (operation === "appendOrUpdateRows") {
@@ -1396,38 +1618,57 @@ const runSheets = async (node, context, item, allItems) => {
       );
     }
 
-    const existingRes = await googleApiRequest({
+    return withSheetWriteLock(lockKey, async () => {
+    let existingValues = await fetchSheetValues({
       credentialId,
       workspaceId: context.workspaceId,
-      requiredType: "google_sheets",
-      url: `${sheetsValuesUrl(spreadsheetId, range)}?valueRenderOption=UNFORMATTED_VALUE`,
-      method: "GET",
+      spreadsheetId,
+      range,
     });
-    const existingValues = Array.isArray(existingRes.body?.values)
-      ? existingRes.body.values
-      : [];
 
     let headers = [];
-    let dataStartRow = 1; // 1-based sheet row of first data row
-    if (hasHeaderRow && existingValues.length) {
-      headers = (existingValues[0] || []).map((h, i) =>
-        String(h == null || h === "" ? `col${i + 1}` : h)
+    let dataStartRow = 1;
+    let headersWritten = false;
+    const state = classifySheetHeaderState({
+      values: existingValues,
+      expectedHeaders,
+      hasHeaderRow,
+    });
+    if (hasHeaderRow && state.kind === "data_without_headers") {
+      const err = new Error(
+        "This sheet already has data but no matching header row. Add a header row that matches the column mapping, or use an empty tab. Existing rows were not changed."
       );
+      err.code = "GOOGLE_SHEETS_HEADERS";
+      throw err;
+    }
+    if (hasHeaderRow && state.kind === "empty") {
+      if (!expectedHeaders.length) {
+        const err = new Error(
+          "No column headers could be derived. Configure column mapping, then run again."
+        );
+        err.code = "GOOGLE_SHEETS_HEADERS";
+        throw err;
+      }
+      headers = await writeHeaderRow({
+        credentialId,
+        workspaceId: context.workspaceId,
+        spreadsheetId,
+        sheet,
+        headers: expectedHeaders,
+        valueInputMode,
+      });
+      headersWritten = true;
+      existingValues = [headers];
+      dataStartRow = 2;
+    } else if (hasHeaderRow && state.kind === "headers") {
+      headers = state.headers;
       dataStartRow = 2;
     } else if (columnMappings.length) {
       headers = columnMappings.map((m) => m.header);
     } else {
-      headers = parseList(data.columnOrder);
-      if (!headers.length) {
-        headers = [
-          ...new Set(
-            writeItems.flatMap((it) => Object.keys(itemPayload(it) || {}))
-          ),
-        ];
-      }
+      headers = expectedHeaders;
     }
 
-    // Prefer sheet headers when present; align mappings to those headers.
     const effectiveMappings = columnMappings.length
       ? columnMappings
       : headers.map((h) => ({ header: h, path: h }));
@@ -1528,9 +1769,11 @@ const runSheets = async (node, context, item, allItems) => {
         updated,
         matchColumn,
         dataStartRow,
+        headersWritten,
       },
-      resolved: { credentialId, valueInputMode, matchColumn },
+      resolved: { credentialId, valueInputMode, matchColumn, headersWritten },
     };
+    });
   }
 
   if (operation === "updateRows") {
@@ -1636,6 +1879,9 @@ module.exports = {
   parseColumnMappings,
   getPathValue,
   columnIndexToLetter,
+  deriveWriteHeaders,
+  classifySheetHeaderState,
+  withSheetWriteLock,
   GSC_ROW_MAX,
   GA4_ROW_MAX,
   GMAIL_LIST_MAX,

@@ -25,21 +25,7 @@ import { ApiError } from "@/modules/shared/apiClient";
 import { workflowsApi } from "@/modules/workflows/api";
 import { errorWorkflowErrorMessage } from "@/modules/workflows/errorWorkflowUx";
 import type { WorkflowErrorTarget } from "@/modules/workflows/types";
-
-const TIMEZONE_OPTIONS = [
-  "UTC",
-  "America/New_York",
-  "America/Chicago",
-  "America/Denver",
-  "America/Los_Angeles",
-  "Europe/London",
-  "Europe/Paris",
-  "Europe/Berlin",
-  "Asia/Kolkata",
-  "Asia/Singapore",
-  "Asia/Tokyo",
-  "Australia/Sydney",
-];
+import { TimezonePicker } from "./TimezonePicker";
 
 type Props = {
   open: boolean;
@@ -231,12 +217,6 @@ export function WorkflowSettingsDialog({
     }
   };
 
-  const timezoneChoices = useMemo(() => {
-    const set = new Set(TIMEZONE_OPTIONS);
-    if (timezone && !set.has(timezone)) set.add(timezone);
-    return [...set];
-  }, [timezone]);
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md gap-0 p-0">
@@ -265,23 +245,16 @@ export function WorkflowSettingsDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Timezone</Label>
                 <p className="text-[11px] text-muted-foreground">
-                  Used for Schedule triggers and time-based expressions when a
-                  node does not override it.
+                  Default timezone for new Schedule triggers and time-based
+                  expressions. Existing nodes keep their own timezone.
                 </p>
-                <select
+                <TimezonePicker
                   value={timezone || "UTC"}
-                  disabled={disabled || savingGeneral}
-                  onChange={(e) => setTimezone(e.target.value)}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {timezoneChoices.map((tz) => (
-                    <option key={tz} value={tz}>
-                      {tz}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(tz) => {
+                    if (!disabled && !savingGeneral) setTimezone(tz);
+                  }}
+                />
               </div>
               <Button
                 type="button"

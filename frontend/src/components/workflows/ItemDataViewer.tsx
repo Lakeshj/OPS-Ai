@@ -40,6 +40,7 @@ import { InstagramOutputPreview } from "@/components/workflows/InstagramOutputPr
 import { MetaAdsOutputPreview } from "@/components/workflows/MetaAdsOutputPreview";
 import { FacebookPageOutputPreview } from "@/components/workflows/FacebookPageOutputPreview";
 import { LinkedInLeadOutputPreview } from "@/components/workflows/LinkedInLeadOutputPreview";
+import { LeadDiscoveryOutputPreview } from "@/components/workflows/LeadDiscoveryOutputPreview";
 import { resolveOutputPresentation } from "@/modules/workflows/outputPresentation";
 import { toast } from "sonner";
 import {
@@ -821,11 +822,15 @@ export function ItemDataViewer({
     selectedPresentation?.provider === "facebook_page";
   const showLinkedInLeadPreview =
     selectedPresentation?.provider === "linkedin_lead_discovery";
+  const showLeadDiscoveryPreview =
+    selectedPresentation?.provider === "meta_lead_discovery" ||
+    selectedPresentation?.provider === "x_lead_discovery";
   const prosePreview =
     showInstagramPreview ||
     showMetaAdsPreview ||
     showFacebookPagePreview ||
-    showLinkedInLeadPreview
+    showLinkedInLeadPreview ||
+    showLeadDiscoveryPreview
       ? null
       : extractProseField(selectedJson);
 
@@ -920,6 +925,17 @@ export function ItemDataViewer({
           selectedPresentation &&
           (mode === "table" || mode === "schema") && (
             <LinkedInLeadOutputPreview
+              items={selectedPresentation.workflowItems}
+              value={
+                viewItems.length === 1 ? viewItems[0]?.json : viewItems
+              }
+            />
+          )}
+
+        {showLeadDiscoveryPreview &&
+          selectedPresentation &&
+          (mode === "table" || mode === "schema") && (
+            <LeadDiscoveryOutputPreview
               items={selectedPresentation.workflowItems}
               value={
                 viewItems.length === 1 ? viewItems[0]?.json : viewItems

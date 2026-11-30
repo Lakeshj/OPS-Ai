@@ -67,7 +67,7 @@ These are **semantic** targets, not UI clones:
 - Registry-driven ports and inspector layout rules
 - pairedItem provenance for expression back-references
 - Dirty invalidation for editor session cache
-- Trigger types: manual, schedule, webhook
+- Trigger types: manual, schedule, webhook (Schedule UX: Run once / Daily / Weekly / Monthly / interval / advanced cron; one IANA timezone; Next Runs from the backend recurrence engine)
 - Merge blocking and combine modes
 - Partial execution: run step, run to node, execute upstream
 - Error policy: stop / continue / route

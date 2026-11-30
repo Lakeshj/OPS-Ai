@@ -19,18 +19,36 @@ const {
 
 const { normalizeScheduleRule } = require("../config/nodeContract");
 
-const buildTestTriggerPayload = (timezone = "UTC") => {
-  const now = new Date();
-  const readable = now.toLocaleString("en-US", {
+const formatTimezoneWithOffset = (timezone, at = new Date()) => {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      timeZoneName: "longOffset",
+    }).formatToParts(at);
+    const raw = parts.find((p) => p.type === "timeZoneName")?.value || "";
+    const offset = raw.replace(/^GMT/, "UTC").replace(/^UTC(?=[+-])/, "UTC");
+    return offset && offset !== timezone ? `${timezone} (${offset})` : timezone;
+  } catch {
+    return timezone;
+  }
+};
+
+const buildTestTriggerPayload = (timezone = "UTC", at = null) => {
+  const now = at ? new Date(at) : new Date();
+  const instant = Number.isNaN(now.getTime()) ? new Date() : now;
+  const readable = instant.toLocaleString("en-US", {
     timeZone: timezone,
     dateStyle: "long",
     timeStyle: "medium",
   });
-  const readableTime = now.toLocaleString("en-US", {
+  const readableTime = instant.toLocaleString("en-US", {
     timeZone: timezone,
     timeStyle: "medium",
   });
-  const dayName = now.toLocaleString("en-US", { weekday: "long", timeZone: timezone });
+  const dayName = instant.toLocaleString("en-US", {
+    weekday: "long",
+    timeZone: timezone,
+  });
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
     year: "numeric",
@@ -40,20 +58,21 @@ const buildTestTriggerPayload = (timezone = "UTC") => {
     minute: "2-digit",
     second: "2-digit",
     hour12: false,
-  }).formatToParts(now);
+  }).formatToParts(instant);
   const get = (type) => parts.find((p) => p.type === type)?.value ?? "00";
+  const tzLabel = formatTimezoneWithOffset(timezone, instant);
   return {
-    timestamp: now.toISOString(),
+    timestamp: instant.toISOString(),
     "Readable date": readable,
     "Readable time": readableTime,
     "Day of week": dayName,
     Year: get("year"),
-    Month: now.toLocaleString("en-US", { month: "long", timeZone: timezone }),
+    Month: instant.toLocaleString("en-US", { month: "long", timeZone: timezone }),
     "Day of month": get("day"),
     Hour: get("hour"),
     Minute: get("minute"),
     Second: get("second"),
-    Timezone: timezone,
+    Timezone: tzLabel,
     readableDate: readable,
     dayOfWeek: dayName,
     dayOfMonth: get("day"),

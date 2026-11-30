@@ -11,6 +11,7 @@ const {
   resolveTimezone,
   computeBoundedDelayMs,
   buildScheduleIdempotencyKey,
+  buildLocalOccurrenceKey,
   MAX_SCHEDULER_WAKE_MS,
   SCHEDULE_STRATEGIES,
 } = require("../utils/scheduleRecurrence");
@@ -139,7 +140,7 @@ const fireScheduledRun = async (
         scheduleNodeId: nodeId,
         ruleId,
         timezone: zone,
-        localOccurrence: idempotencyKey.split(":").slice(4).join(":"),
+        localOccurrence: buildLocalOccurrenceKey(dt, zone),
       },
       { userId: rows[0].created_by, role: "system" },
       idempotencyKey

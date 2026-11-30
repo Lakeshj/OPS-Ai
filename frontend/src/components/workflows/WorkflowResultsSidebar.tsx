@@ -26,17 +26,25 @@ import { InstagramOutputPreview } from "./InstagramOutputPreview";
 import { MetaAdsOutputPreview } from "./MetaAdsOutputPreview";
 import { FacebookPageOutputPreview } from "./FacebookPageOutputPreview";
 import { LinkedInLeadOutputPreview } from "./LinkedInLeadOutputPreview";
+import { LeadDiscoveryOutputPreview } from "./LeadDiscoveryOutputPreview";
 import { resolveOutputPresentation } from "@/modules/workflows/outputPresentation";
 import {
   formatLinkedInLeadHumanReadableCopy,
   shouldCopyLinkedInLeadHumanReadable,
 } from "@/modules/workflows/linkedinLeadCopyResults";
+import {
+  formatLeadDiscoveryHumanReadableCopy,
+  shouldCopyLeadDiscoveryHumanReadable,
+} from "@/modules/workflows/leadDiscoveryCopyResults";
 import { prettyJson } from "@/modules/workflows/inspectorViewModel";
 
 /** Clipboard payload for Final/step Copy — LinkedIn leads use plain text. */
 function resolveCopyClipboardValue(value: unknown): string {
   if (shouldCopyLinkedInLeadHumanReadable(value)) {
     return formatLinkedInLeadHumanReadableCopy(value);
+  }
+  if (shouldCopyLeadDiscoveryHumanReadable(value)) {
+    return formatLeadDiscoveryHumanReadableCopy(value);
   }
   if (typeof value === "string") return value;
   return JSON.stringify(value, null, 2);
@@ -169,7 +177,9 @@ function StepDetails({
     outputPresentation?.provider === "instagram" ||
     outputPresentation?.provider === "meta_ads" ||
     outputPresentation?.provider === "facebook_page" ||
-    outputPresentation?.provider === "linkedin_lead_discovery";
+    outputPresentation?.provider === "linkedin_lead_discovery" ||
+    outputPresentation?.provider === "meta_lead_discovery" ||
+    outputPresentation?.provider === "x_lead_discovery";
   const showProseOutput =
     Boolean(outputSummary) &&
     !showPresentedOutput &&
@@ -296,8 +306,15 @@ function StepDetails({
               showTechnicalHint={false}
               className="rounded-md border border-border/60 bg-background/50 px-3 py-2"
             />
-          ) : (
+          ) : outputPresentation.provider === "linkedin_lead_discovery" ? (
             <LinkedInLeadOutputPreview
+              value={step.output}
+              items={outputPresentation.workflowItems}
+              showTechnicalHint={false}
+              className="rounded-md border border-border/60 bg-background/50 px-3 py-2"
+            />
+          ) : (
+            <LeadDiscoveryOutputPreview
               value={step.output}
               items={outputPresentation.workflowItems}
               showTechnicalHint={false}
@@ -504,13 +521,17 @@ export function WorkflowResultsPanel({
                     }
                     label={
                       finalPresentation?.provider ===
-                      "linkedin_lead_discovery"
+                        "linkedin_lead_discovery" ||
+                      finalPresentation?.provider === "meta_lead_discovery" ||
+                      finalPresentation?.provider === "x_lead_discovery"
                         ? "results"
                         : "final result JSON"
                     }
                     buttonLabel={
                       finalPresentation?.provider ===
-                      "linkedin_lead_discovery"
+                        "linkedin_lead_discovery" ||
+                      finalPresentation?.provider === "meta_lead_discovery" ||
+                      finalPresentation?.provider === "x_lead_discovery"
                         ? "Copy Results"
                         : undefined
                     }
@@ -519,7 +540,9 @@ export function WorkflowResultsPanel({
                 {finalPresentation?.provider === "instagram" ||
                 finalPresentation?.provider === "meta_ads" ||
                 finalPresentation?.provider === "facebook_page" ||
-                finalPresentation?.provider === "linkedin_lead_discovery" ? (
+                finalPresentation?.provider === "linkedin_lead_discovery" ||
+                finalPresentation?.provider === "meta_lead_discovery" ||
+                finalPresentation?.provider === "x_lead_discovery" ? (
                   <div className="space-y-2">
                     {finalPresentation.provider === "instagram" ? (
                       <InstagramOutputPreview
@@ -542,8 +565,15 @@ export function WorkflowResultsPanel({
                         showTechnicalHint={false}
                         className="rounded-md border border-border/60 bg-background/50 px-3 py-2"
                       />
-                    ) : (
+                    ) : finalPresentation.provider === "linkedin_lead_discovery" ? (
                       <LinkedInLeadOutputPreview
+                        value={latestRun?.output}
+                        items={finalPresentation.workflowItems}
+                        showTechnicalHint={false}
+                        className="rounded-md border border-border/60 bg-background/50 px-3 py-2"
+                      />
+                    ) : (
+                      <LeadDiscoveryOutputPreview
                         value={latestRun?.output}
                         items={finalPresentation.workflowItems}
                         showTechnicalHint={false}
