@@ -1,0 +1,80 @@
+{
+  "description": "M13.1 offline fixtures for Data Enrichment Native",
+  "leads": [
+    {
+      "sourcePostId": "urn:li:activity:enrich1",
+      "sourcePostUrl": "https://www.linkedin.com/posts/buyer_need-seo",
+      "sourcePlatform": "linkedin",
+      "content": "Looking for a digital marketing professional or agency. Budget is ₹12,000/month on a retainer for 3 months.",
+      "publishedAt": "2026-11-28T10:00:00.000Z",
+      "author": {
+        "name": "Neha Kapoor",
+        "headline": null,
+        "profileUrl": "https://www.linkedin.com/in/neha-kapoor",
+        "company": null,
+        "location": null
+      },
+      "company": null,
+      "contact": null,
+      "matchedCategories": [],
+      "requirement": null
+    },
+    {
+      "sourcePostId": "urn:li:activity:company-author",
+      "sourcePostUrl": "https://www.linkedin.com/posts/retailco_seo",
+      "sourcePlatform": "linkedin",
+      "content": "Need SEO agency for local listings.",
+      "publishedAt": "2026-11-27T09:00:00.000Z",
+      "author": {
+        "name": "RetailCo India",
+        "headline": null,
+        "profileUrl": "https://www.linkedin.com/company/retailco-india",
+        "company": null,
+        "location": null
+      }
+    },
+    {
+      "sourcePostId": "urn:li:activity:ambiguous",
+      "sourcePostUrl": "https://www.linkedin.com/posts/john-only-name",
+      "sourcePlatform": "linkedin",
+      "content": "Looking for SEO help",
+      "author": {
+        "name": "John",
+        "profileUrl": null,
+        "company": null
+      }
+    }
+  ],
+  "apolloPerson": {
+    "id": "person_1",
+    "match_confidence": "high",
+    "title": "VP Marketing",
+    "city": "Mumbai",
+    "country": "India",
+    "email": "neha@brightcart.example",
+    "email_status": "verified",
+    "organization": {
+      "id": "org_1",
+      "name": "BrightCart",
+      "website_url": "https://brightcart.example",
+      "linkedin_url": "https://www.linkedin.com/company/brightcart",
+      "industry": "Retail",
+      "estimated_num_employees": 120,
+      "founded_year": 2018,
+      "annual_revenue_printed": "$10M",
+      "annual_revenue_currency": "USD",
+      "short_description": "D2C retail brand"
+    }
+  },
+  "apolloOrg": {
+    "id": "org_retail",
+    "name": "RetailCo India",
+    "website_url": "https://retailco.example",
+    "linkedin_url": "https://www.linkedin.com/company/retailco-india",
+    "industry": "Retail",
+    "estimated_num_employees": 500,
+    "founded_year": 2005,
+    "annual_revenue_printed": "$50M",
+    "short_description": "National retail chain"
+  }
+}

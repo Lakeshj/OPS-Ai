@@ -2,9 +2,13 @@
  * Common LinkedIn Lead Discovery result normalization.
  * Never fabricates unavailable fields.
  * M10.3.19: additive company / contact / requirement / sourcePlatform paths.
+ * M10.3.20: richer budget extraction, company-page author mapping, content categories.
  */
 
-const { matchKeywordsInText, matchCategoriesForKeywords } = require("./keywordEngine");
+const {
+  matchKeywordsInText,
+  resolveMatchedCategoryIds,
+} = require("./keywordEngine");
 const { CATEGORY_BY_ID } = require("./keywordLibrary");
 const { SOURCE_PLATFORM } = require("./outputContract");
 
@@ -20,26 +24,177 @@ const asNumber = (value) => {
   return Number.isFinite(n) ? n : null;
 };
 
+const isCompanyLinkedInUrl = (url) =>
+  /linkedin\.com\/(?:company|school)\//i.test(String(url || ""));
+
+const isPersonalLinkedInUrl = (url) =>
+  /linkedin\.com\/in\//i.test(String(url || ""));
+
+const normalizeLocationValue = (value) => {
+  if (value == null) return null;
+  if (typeof value === "string") return asString(value);
+  if (typeof value === "object") {
+    return asString(
+      value.linkedinText ||
+        value.text ||
+        value.name ||
+        value.city ||
+        [value.city, value.country].filter(Boolean).join(", ")
+    );
+  }
+  return null;
+};
+
+/**
+ * Parse company name from a genuine headline when present
+ * (e.g. "Founder at BrightCart", "CEO @ Acme").
+ * Never invents a company that is not written in the headline.
+ */
+const extractCompanyFromHeadline = (headline) => {
+  const text = asString(headline);
+  if (!text) return null;
+  const atMatch = text.match(
+    /\b(?:at|@)\s+([A-Z0-9][\w.&'’-]{0,40}(?:\s+[A-Z0-9][\w.&'’-]{0,40}){0,4})\s*$/
+  );
+  if (atMatch) return asString(atMatch[1]);
+  const pipeMatch = text.match(
+    /\|\s*([A-Z0-9][\w.&'’-]{0,40}(?:\s+[A-Z0-9][\w.&'’-]{0,40}){0,4})\s*$/
+  );
+  if (pipeMatch) {
+    const candidate = asString(pipeMatch[1]);
+    // Avoid treating job titles after pipe as company ("VP | Marketing").
+    if (
+      candidate &&
+      !/^(marketing|sales|growth|product|engineering|founder|ceo|cto|cmo|ops|operations)$/i.test(
+        candidate
+      )
+    ) {
+      return candidate;
+    }
+  }
+  return null;
+};
+
+const isListMarkerAmount = (fullText, matchIndex, rawAmount) => {
+  const digits = String(rawAmount || "").replace(/[^\d]/g, "");
+  if (!digits) return true;
+  const n = Number(digits);
+  // Small bare integers near line starts are almost always list numbers.
+  if (!Number.isFinite(n) || n > 30) return false;
+  const before = fullText.slice(Math.max(0, matchIndex - 12), matchIndex);
+  if (/(?:^|[\n\r]| )\d{1,2}[.)]\s*$/.test(before + String(rawAmount).slice(0, 3))) {
+    return true;
+  }
+  // "budget:\n1. Scope\n2. …\n4. Kickoff" — amount is only a list index.
+  if (/^\d{1,2}\.?$/.test(String(rawAmount || "").trim())) return true;
+  return false;
+};
+
+const isYearLikeAmount = (rawAmount) => {
+  const digits = String(rawAmount || "").replace(/[^\d]/g, "");
+  const n = Number(digits);
+  return Number.isFinite(n) && n >= 1900 && n <= 2100 && !String(rawAmount).includes(",");
+};
+
+const isPhoneLikeAmount = (fullText, matchIndex, rawAmount) => {
+  const digits = String(rawAmount || "").replace(/\D/g, "");
+  if (digits.length >= 10) return true;
+  const window = fullText
+    .slice(Math.max(0, matchIndex - 20), matchIndex + String(rawAmount).length + 20)
+    .toLowerCase();
+  return /\b(?:phone|mobile|whatsapp|call me|contact(?:\s+number)?)\b/.test(window);
+};
+
 /**
  * Extract budget only when explicitly and unambiguously mentioned.
- * Never invents currency or amounts.
+ * Preserves currency, amount, range, and frequency when present.
+ * Never treats list numbers, years, phones, or employee counts as budgets.
  */
 const extractExplicitBudget = (content) => {
   const text = String(content || "");
   if (!text.trim()) return null;
-  const budgetIdx = text.search(/\bbudget(?:ed)?\b/i);
-  if (budgetIdx < 0) return null;
-  const window = text.slice(budgetIdx, budgetIdx + 80);
-  const amount = window.match(
-    /([$€£]\s*\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?)\s*(k|m|mn|million|thousand)?(?:\s*(usd|inr|eur|gbp|rs\.?))?/i
-  );
-  if (!amount) return null;
-  // Require the amount to appear after the word budget within the window.
-  if ((amount.index || 0) < 5) return null;
-  return asString(amount[0]);
+
+  const budgetWordRe = /\b(?:budget(?:ed|s|ing)?)\b/gi;
+  let wordMatch;
+  while ((wordMatch = budgetWordRe.exec(text)) !== null) {
+    const start = wordMatch.index;
+    const window = text.slice(start, start + 120);
+
+    // Currency-first patterns (₹ / $ / € / £ / Rs / INR …)
+    const currencyAmountRe =
+      /((?:[$€£¥₹]|rs\.?|inr|usd|eur|gbp)\s*[\d,]+(?:\.\d+)?(?:\s*(?:[-–—to]+\s*(?:[$€£¥₹]|rs\.?|inr|usd|eur|gbp)?\s*[\d,]+(?:\.\d+)?)?)?(?:\s*(?:k|m|mn|million|thousand|lakh|lac|crore))?(?:\s*(?:usd|inr|eur|gbp|rs\.?))?)/i;
+    // Scaled amounts without currency symbol (12k, 5 lakh)
+    const scaledAmountRe =
+      /(\d[\d,]*(?:\.\d+)?\s*(?:k|m|mn|million|thousand|lakh|lac|crore)(?:\s*(?:[-–—to]+\s*\d[\d,]*(?:\.\d+)?\s*(?:k|m|mn|million|thousand|lakh|lac|crore)?)?)?(?:\s*(?:usd|inr|eur|gbp|rs\.?))?)/i;
+    // Large comma-formatted amounts with commercial frequency nearby
+    const largeAmountRe = /(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{4,}(?:\.\d+)?)/;
+
+    const freqRe =
+      /(?:per\s+month|monthly|\/\s*mo(?:nth)?|per\s+project|project[- ]based|one[- ]time|annually|\/\s*year|per\s+year|weekly|\/\s*week)/i;
+
+    let amountMatch =
+      window.match(currencyAmountRe) || window.match(scaledAmountRe) || null;
+    let fromLarge = false;
+    if (!amountMatch) {
+      const large = window.match(largeAmountRe);
+      if (large && freqRe.test(window)) {
+        amountMatch = large;
+        fromLarge = true;
+      }
+    }
+    if (!amountMatch) continue;
+
+    const amountIndexInWindow = amountMatch.index || 0;
+    // Amount must appear after the budget word (skip "budget" itself).
+    if (amountIndexInWindow < wordMatch[0].length) continue;
+
+    const rawAmount = amountMatch[1] || amountMatch[0];
+    const absIndex = start + amountIndexInWindow;
+
+    if (isListMarkerAmount(text, absIndex, rawAmount)) continue;
+    if (isYearLikeAmount(rawAmount)) continue;
+    if (isPhoneLikeAmount(text, absIndex, rawAmount)) continue;
+    if (
+      fromLarge &&
+      !/(?:[$€£¥₹]|rs\.?|inr|usd|eur|gbp|k|m|lakh|lac|crore)/i.test(rawAmount) &&
+      !freqRe.test(window)
+    ) {
+      continue;
+    }
+    // Reject employee / experience context near the amount.
+    const around = text
+      .slice(Math.max(0, absIndex - 30), absIndex + String(rawAmount).length + 30)
+      .toLowerCase();
+    if (
+      /\b(?:employees?|headcount|team size|years?(?:\s+of)?\s+experience|yrs?\s+exp)\b/.test(
+        around
+      )
+    ) {
+      continue;
+    }
+
+    let phrase = asString(rawAmount);
+    if (!phrase) continue;
+    const afterAmount = window.slice(
+      amountIndexInWindow + String(rawAmount).length,
+      amountIndexInWindow + String(rawAmount).length + 40
+    );
+    const freq = afterAmount.match(freqRe);
+    if (freq && !freqRe.test(phrase)) {
+      const freqText = asString(freq[0]);
+      if (freqText) {
+        phrase = /\/\s*/.test(freqText)
+          ? `${phrase}${freqText.replace(/\s+/g, "")}`
+          : `${phrase} ${freqText}`;
+      }
+    }
+    // Prefer currency glued as written when the match already includes it.
+    return phrase;
+  }
+  return null;
 };
 
-const pickCompanyObject = (raw) => {
+const pickCompanyObject = (raw, { authorCompanyUrl, authorName } = {}) => {
   const src =
     raw.company && typeof raw.company === "object" && !Array.isArray(raw.company)
       ? raw.company
@@ -47,20 +202,23 @@ const pickCompanyObject = (raw) => {
   const website = asString(
     src.website || raw.companyWebsite || raw.companySite || raw.website
   );
-  const linkedinUrl = asString(
+  let linkedinUrl = asString(
     src.linkedinUrl ||
       src.url ||
       raw.companyLinkedInUrl ||
       raw.companyUrl ||
-      raw.authorCompanyUrl
+      raw.authorCompanyUrl ||
+      authorCompanyUrl
   );
   // Never confuse personal /in/ profile with company page.
-  const safeCompanyLinkedIn =
-    linkedinUrl && /linkedin\.com\/company\//i.test(linkedinUrl)
-      ? linkedinUrl
-      : linkedinUrl && /linkedin\.com\/in\//i.test(linkedinUrl)
-        ? null
-        : linkedinUrl;
+  if (linkedinUrl && isPersonalLinkedInUrl(linkedinUrl)) {
+    linkedinUrl = null;
+  } else if (linkedinUrl && !isCompanyLinkedInUrl(linkedinUrl)) {
+    // Keep non-LinkedIn company URLs only when clearly company-scoped fields.
+    if (!src.linkedinUrl && !raw.companyLinkedInUrl && !raw.companyUrl) {
+      // authorCompanyUrl that is not /company/ was already filtered above.
+    }
+  }
   const industry = asString(src.industry || raw.industry || raw.companyIndustry);
   const employeeSize = asString(
     src.employeeSize ||
@@ -78,16 +236,29 @@ const pickCompanyObject = (raw) => {
   const description = asString(
     src.description || raw.companyDescription || raw.aboutCompany
   );
+  const name = asString(src.name || raw.companyName || authorName);
   const company = {
     website,
-    linkedinUrl: safeCompanyLinkedIn,
+    linkedinUrl: linkedinUrl && isCompanyLinkedInUrl(linkedinUrl) ? linkedinUrl : linkedinUrl,
     industry,
     employeeSize,
     foundedYear,
     annualTurnover,
     description,
   };
+  // name is not part of Sheets contract; keep object only when contract fields exist.
   const hasAny = Object.values(company).some((v) => v != null);
+  if (!hasAny && name && isCompanyLinkedInUrl(authorCompanyUrl)) {
+    return {
+      website: null,
+      linkedinUrl: authorCompanyUrl,
+      industry: null,
+      employeeSize: null,
+      foundedYear: null,
+      annualTurnover: null,
+      description: null,
+    };
+  }
   return hasAny ? company : null;
 };
 
@@ -127,10 +298,17 @@ const normalizeLeadItem = (raw, context = {}) => {
     Array.isArray(raw.matchedKeywords) && raw.matchedKeywords.length
       ? raw.matchedKeywords.map(String)
       : matchKeywordsInText(content || "", queries);
-  const matchedCategoryIds =
-    Array.isArray(raw.matchedCategoryIds) && raw.matchedCategoryIds.length
-      ? raw.matchedCategoryIds.map(String)
-      : matchCategoriesForKeywords(matchedKeywords);
+  const matchedCategoryIds = resolveMatchedCategoryIds(
+    content || "",
+    matchedKeywords,
+    {
+      preferredCategoryIds: context.categoryIds,
+      existingIds:
+        Array.isArray(raw.matchedCategoryIds) && raw.matchedCategoryIds.length
+          ? raw.matchedCategoryIds
+          : null,
+    }
+  );
   const matchedCategories = matchedCategoryIds
     .map((id) => CATEGORY_BY_ID[id]?.label || id)
     .filter(Boolean);
@@ -138,21 +316,47 @@ const normalizeLeadItem = (raw, context = {}) => {
     ? raw.matchedIntentIds.map(String)
     : [];
 
-  const author =
-    raw.author && typeof raw.author === "object"
-      ? {
-          name: asString(raw.author.name),
-          headline: asString(raw.author.headline || raw.author.title),
-          profileUrl: asString(raw.author.profileUrl || raw.author.url),
-          company: asString(raw.author.company),
-          location: asString(
-            raw.author.location ||
-              raw.author.geo ||
-              raw.author.geoLocation ||
-              raw.location
-          ),
-        }
-      : null;
+  const authorObj =
+    raw.author && typeof raw.author === "object" ? raw.author : null;
+  const profileUrl = asString(
+    authorObj?.profileUrl || authorObj?.url || raw.authorProfileUrl
+  );
+  const headline = asString(
+    authorObj?.headline ||
+      authorObj?.title ||
+      authorObj?.occupation ||
+      authorObj?.position ||
+      raw.authorHeadline ||
+      raw.authorTitle
+  );
+  let companyName = asString(
+    authorObj?.company ||
+      authorObj?.companyName ||
+      raw.authorCompany ||
+      extractCompanyFromHeadline(headline)
+  );
+  // Company-page authors: author name is the organisation.
+  if (!companyName && isCompanyLinkedInUrl(profileUrl)) {
+    companyName = asString(authorObj?.name || raw.authorName || raw.authorFullName);
+  }
+
+  const author = authorObj
+    ? {
+        name: asString(
+          authorObj.name || raw.authorName || raw.authorFullName
+        ),
+        headline,
+        profileUrl,
+        company: companyName,
+        location: normalizeLocationValue(
+          authorObj.location ||
+            authorObj.geo ||
+            authorObj.geoLocation ||
+            raw.authorLocation ||
+            raw.location
+        ),
+      }
+    : null;
 
   const engagement = {
     likes: asNumber(raw.engagement?.likes ?? raw.likes ?? raw.numLikes),
@@ -167,7 +371,7 @@ const normalizeLeadItem = (raw, context = {}) => {
   const hasEngagement = Object.values(engagement).some((v) => v != null);
 
   const publishedAt = asString(
-    raw.publishedAt || raw.postedAtISO || raw.publishedAtISO || raw.date
+    raw.publishedAt || raw.postedAtISO || raw.publishedAtISO || raw.postedAt || raw.date
   );
   let contentKind = asString(raw.contentKind);
   if (!contentKind) {
@@ -175,7 +379,10 @@ const normalizeLeadItem = (raw, context = {}) => {
     else contentKind = "missing";
   }
 
-  const company = pickCompanyObject(raw);
+  const company = pickCompanyObject(raw, {
+    authorCompanyUrl: isCompanyLinkedInUrl(profileUrl) ? profileUrl : null,
+    authorName: companyName,
+  });
   const contact = pickContactObject(raw);
   const budget =
     asString(raw.requirement?.budget) ||
@@ -234,4 +441,8 @@ module.exports = {
   extractExplicitBudget,
   pickCompanyObject,
   pickContactObject,
+  extractCompanyFromHeadline,
+  isCompanyLinkedInUrl,
+  isPersonalLinkedInUrl,
+  normalizeLocationValue,
 };

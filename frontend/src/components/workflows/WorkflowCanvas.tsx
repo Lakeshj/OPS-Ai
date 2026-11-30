@@ -246,6 +246,7 @@ const nodeTypes = {
   linkedinLeadDiscovery: WorkflowNode,
   metaLeadDiscovery: WorkflowNode,
   xLeadDiscovery: WorkflowNode,
+  dataEnrichment: WorkflowNode,
   gmail: WorkflowNode,
   gmailTrigger: WorkflowNode,
   googleSheets: WorkflowNode,
@@ -751,6 +752,34 @@ const defaultDataForType = (
         returnAll: false,
         limit: 25,
         after: "",
+      };
+    case "dataEnrichment":
+      return {
+        label: "Data Enrichment",
+        nodeType: "dataEnrichment",
+        operation: "enrich_lead",
+        dataProvider: "opsai_native",
+        selectedFields: [],
+        inputMap: {
+          fullName: "author.name",
+          linkedinProfileUrl: "author.profileUrl",
+          companyName: "author.company",
+          companyWebsite: "company.website",
+          companyLinkedInUrl: "company.linkedinUrl",
+          workEmail: "contact.workEmail",
+          sourcePostUrl: "sourcePostUrl",
+          requirementContent: "content",
+        },
+        enrichMissingOnly: true,
+        refreshExisting: false,
+        revealPersonalEmails: false,
+        revealPhoneNumber: false,
+        maxLeads: 25,
+        maxExternalLookups: 50,
+        cacheTtlHours: 168,
+        apolloCredentialId: "",
+        hunterCredentialId: "",
+        apifyCredentialId: "",
       };
     case "metaLeadDiscovery":
       return {

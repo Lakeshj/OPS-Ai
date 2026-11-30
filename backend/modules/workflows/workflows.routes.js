@@ -46,6 +46,8 @@ const {
   getLinkedInLeadDiscoveryUsage,
   getMetaLeadDiscoveryCatalog,
   getXLeadDiscoveryCatalog,
+  getDataEnrichmentCatalog,
+  testDataEnrichmentApollo,
   getLeadDiscoveryApifyUsage,
   testLinkedInNativeFeed,
   testLinkedInPerigon,
@@ -130,6 +132,8 @@ router.post(
 );
 router.get("/meta-lead-discovery/catalog", getMetaLeadDiscoveryCatalog);
 router.get("/x-lead-discovery/catalog", getXLeadDiscoveryCatalog);
+router.get("/data-enrichment/catalog", getDataEnrichmentCatalog);
+router.post("/data-enrichment/test-apollo", testDataEnrichmentApollo);
 router.get("/lead-discovery/apify-usage", getLeadDiscoveryApifyUsage);
 router.post("/instagram-oauth/start", startInstagramOAuth);
 router.get("/instagram-oauth/status", getInstagramOAuthStatus);

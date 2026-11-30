@@ -1,0 +1,117 @@
+{
+  "description": "M10.3.20 offline fixtures — realistic scrapeforge post-search shapes, budget edge cases, category completeness, seller/recruitment exclusions.",
+  "providerCapability": {
+    "actor": "scrapeforge/linkedin-all-in-one",
+    "postSearchAuthorFields": ["id", "name", "url", "avatar"],
+    "postSearchMissing": [
+      "author.headline",
+      "author.company",
+      "author.location",
+      "company.website",
+      "company.industry",
+      "company.employeeSize",
+      "company.foundedYear",
+      "company.annualTurnover",
+      "company.description",
+      "contact.workEmail",
+      "contact.phone"
+    ],
+    "requiresEnrichmentMode": "profile-detail (separate paid Actor mode — not used in M10.3.20)"
+  },
+  "apifyPostSearchRows": [
+    {
+      "postId": "urn:li:activity:dm-pro",
+      "url": "https://www.linkedin.com/posts/buyer_digital-marketing-professional",
+      "content": "Looking for a digital marketing professional or agency to handle end-to-end campaigns for our B2B brand. Recommendations welcome.",
+      "postedAt": "2026-11-28T10:00:00.000Z",
+      "author": {
+        "id": "a1",
+        "name": "Neha Kapoor",
+        "url": "https://www.linkedin.com/in/neha-kapoor",
+        "avatar": "https://example.com/a.png"
+      },
+      "engagement": { "likes": 8, "comments": 3, "shares": 0 },
+      "source": "post-search"
+    },
+    {
+      "postId": "urn:li:activity:budget-inr",
+      "url": "https://www.linkedin.com/posts/buyer_budget-inr",
+      "content": "Need an SEO agency for local listings. Our budget is ₹12,000/month for the first quarter.",
+      "postedAt": "2026-11-27T09:00:00.000Z",
+      "author": {
+        "id": "a2",
+        "name": "RetailCo India",
+        "url": "https://www.linkedin.com/company/retailco-india",
+        "avatar": "https://example.com/b.png"
+      },
+      "engagement": { "likes": 5, "comments": 2, "shares": 0 },
+      "source": "post-search"
+    },
+    {
+      "postId": "urn:li:activity:false-budget-list",
+      "url": "https://www.linkedin.com/posts/buyer_false-budget",
+      "content": "Budget considerations for our agency shortlist:\n1. Scope clarity\n2. Timeline\n3. Deliverables\n4. Kickoff readiness\nPlease share proposals.",
+      "postedAt": "2026-11-26T08:00:00.000Z",
+      "author": {
+        "id": "a3",
+        "name": "Arjun Mehta",
+        "url": "https://www.linkedin.com/in/arjun-mehta",
+        "avatar": "https://example.com/c.png"
+      },
+      "engagement": { "likes": 3, "comments": 1, "shares": 0 },
+      "source": "post-search"
+    },
+    {
+      "postId": "urn:li:activity:seller-promo",
+      "url": "https://www.linkedin.com/posts/agency_promo",
+      "content": "We provide end-to-end digital marketing. Book a free consultation today — hire our agency and grow with our marketing solutions!",
+      "postedAt": "2026-11-25T07:00:00.000Z",
+      "author": {
+        "id": "a4",
+        "name": "GlowAds Agency",
+        "url": "https://www.linkedin.com/company/glowads",
+        "avatar": "https://example.com/d.png"
+      },
+      "engagement": { "likes": 40, "comments": 2, "shares": 6 },
+      "source": "post-search"
+    },
+    {
+      "postId": "urn:li:activity:recruit",
+      "url": "https://www.linkedin.com/posts/hiring-seo",
+      "content": "We're hiring a full-time SEO Manager for our in-house team in Bangalore. Apply today — open role.",
+      "postedAt": "2026-11-24T06:00:00.000Z",
+      "author": {
+        "id": "a5",
+        "name": "HireFast Corp",
+        "url": "https://www.linkedin.com/company/hirefast",
+        "avatar": "https://example.com/e.png"
+      },
+      "engagement": { "likes": 12, "comments": 0, "shares": 1 },
+      "source": "post-search"
+    },
+    {
+      "postId": "urn:li:activity:outsource",
+      "url": "https://www.linkedin.com/posts/agency_outsource",
+      "content": "Our boutique agency is at capacity — seeking a white-label SEO partner we can outsource overflow projects to.",
+      "postedAt": "2026-11-23T05:00:00.000Z",
+      "author": {
+        "id": "a6",
+        "name": "North Peak Agency",
+        "url": "https://www.linkedin.com/company/northpeak",
+        "avatar": "https://example.com/f.png"
+      },
+      "engagement": { "likes": 15, "comments": 7, "shares": 2 },
+      "source": "post-search"
+    }
+  ],
+  "headlineEnrichmentSamples": [
+    {
+      "headline": "Founder at BrightCart",
+      "expectedCompany": "BrightCart"
+    },
+    {
+      "headline": "VP Marketing | Northwind Retail",
+      "expectedCompany": "Northwind Retail"
+    }
+  ]
+}

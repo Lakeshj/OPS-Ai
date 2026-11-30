@@ -9,7 +9,7 @@ const AppError = require("../../../utils/AppError");
 const { normalizeLeadItems } = require("../normalize");
 const {
   matchKeywordsInText,
-  matchCategoriesForKeywords,
+  resolveMatchedCategoryIds,
 } = require("../keywordEngine");
 const { getNativeCollectionConfig } = require("./config");
 const { chunkQueries, runBatches } = require("./queryBatcher");
@@ -20,16 +20,23 @@ const fixtureAdapter = require("./fixtureAdapter");
 const perigon = require("../perigon");
 const { FEASIBILITY_MATRIX, SELECTED_METHODS } = require("./feasibility");
 
-const enrichMatches = (rows, queries) =>
+const enrichMatches = (rows, queries, { categoryIds } = {}) =>
   (rows || []).map((row) => {
     const matchedKeywords =
       Array.isArray(row.matchedKeywords) && row.matchedKeywords.length
         ? row.matchedKeywords
         : matchKeywordsInText(row.content || "", queries);
-    const matchedCategoryIds =
-      Array.isArray(row.matchedCategoryIds) && row.matchedCategoryIds.length
-        ? row.matchedCategoryIds
-        : matchCategoriesForKeywords(matchedKeywords);
+    const matchedCategoryIds = resolveMatchedCategoryIds(
+      row.content || "",
+      matchedKeywords,
+      {
+        preferredCategoryIds: categoryIds,
+        existingIds:
+          Array.isArray(row.matchedCategoryIds) && row.matchedCategoryIds.length
+            ? row.matchedCategoryIds
+            : null,
+      }
+    );
     return {
       ...row,
       matchedKeywords,
@@ -293,7 +300,9 @@ const search = async (spec = {}, configOverrides = {}) => {
   else if (mode === "user_dataset") collected = collectViaDataset(spec);
   else collected = collectViaFixtures(spec);
 
-  const enriched = enrichMatches(collected.rawRows, spec.queries);
+  const enriched = enrichMatches(collected.rawRows, spec.queries, {
+    categoryIds: spec.categoryIds,
+  });
   const deduped = dedupeRows(enriched);
   const limit = Math.min(Math.max(Number(spec.maxResults) || 25, 1), 100);
   const limited = deduped.rows.slice(0, limit);
@@ -317,6 +326,7 @@ const search = async (spec = {}, configOverrides = {}) => {
     operation: spec.operation,
     resource: spec.resource || "lead",
     queries: spec.queries,
+    categoryIds: spec.categoryIds,
     collectedAt,
     fixture: mode === "fixture",
   });

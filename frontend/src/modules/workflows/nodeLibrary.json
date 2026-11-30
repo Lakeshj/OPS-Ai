@@ -796,6 +796,24 @@
       ]
     },
     {
+      "id": "data-enrichment",
+      "name": "Data Enrichment",
+      "category": "Lead Generation",
+      "type": "Action",
+      "description": "Enrich leads with person, company, professional contact, and requirement details. Independent of Lead Discovery nodes.",
+      "icon": "sparkles",
+      "provider": "OpsAi",
+      "available": true,
+      "engineType": "dataEnrichment",
+      "aliases": [
+        "enrich leads",
+        "apollo enrichment",
+        "find work email",
+        "company enrichment",
+        "lead enrichment"
+      ]
+    },
+    {
       "id": "x-lead-discovery",
       "name": "X Lead Discovery",
       "category": "Lead Generation",

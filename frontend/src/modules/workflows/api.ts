@@ -677,6 +677,51 @@ export const workflowCredentialsApi = {
       skipUnauthorizedHandler: true,
     }),
 
+  getDataEnrichmentCatalog: () =>
+    apiClient.get<{
+      operations: Array<{ id: string; label: string }>;
+      providers: Array<{
+        id: string;
+        label: string;
+        implemented?: boolean;
+        credentialType?: string | null;
+        note?: string;
+        operations?: Array<{
+          id: string;
+          label: string;
+          supported?: boolean;
+          reason?: string | null;
+        }>;
+      }>;
+      fields?: Record<
+        string,
+        Array<{
+          id: string;
+          label: string;
+          group: string;
+          mayConsumeCredits?: boolean;
+          estimated?: boolean;
+        }>
+      >;
+      notes?: string[];
+      sheetsCompatPaths?: string[];
+    }>("/workflows/data-enrichment/catalog", {
+      skipUnauthorizedHandler: true,
+    }),
+
+  testDataEnrichmentApollo: (body: {
+    credentialId: string;
+    workspaceId: string;
+  }) =>
+    apiClient.post<{
+      ok: boolean;
+      code?: string;
+      message?: string;
+      provider?: string;
+    }>("/workflows/data-enrichment/test-apollo", body, {
+      skipUnauthorizedHandler: true,
+    }),
+
   getXLeadDiscoveryCatalog: () =>
     apiClient.get<{
       operations: Array<{ id: string; label: string }>;

@@ -58,6 +58,7 @@ import { FacebookPagePickerField } from "./FacebookPagePickerField";
 import { FacebookPagePostPickerField } from "./FacebookPagePostPickerField";
 import { LinkedInLeadDiscoveryFields } from "./LinkedInLeadDiscoveryFields";
 import { LeadDiscoveryFields } from "./LeadDiscoveryFields";
+import { DataEnrichmentFields } from "./DataEnrichmentFields";
 import { GoogleSheetsColumnMappingField } from "./GoogleSheetsColumnMappingField";
 import { MetaAdsFiltersField } from "./MetaAdsFiltersField";
 import type { KeywordAssistant, WorkspaceDocument } from "@/modules/shared/types";
@@ -366,6 +367,16 @@ function renderSpecial(
         <LeadDiscoveryFields
           key={param.name}
           kind="x"
+          param={param}
+          values={values}
+          onChange={onChange}
+          workspaceId={context.workspaceId}
+        />
+      );
+    case "dataEnrichmentFields":
+      return (
+        <DataEnrichmentFields
+          key={param.name}
           param={param}
           values={values}
           onChange={onChange}

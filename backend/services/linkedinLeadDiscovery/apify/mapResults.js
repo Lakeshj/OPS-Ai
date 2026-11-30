@@ -2,7 +2,18 @@
  * Map Apify LinkedIn post scraper dataset items → common lead schema rows.
  * Supports scrapeforge/linkedin-all-in-one output and legacy curious_coder shapes.
  * Never fabricates missing fields.
+ *
+ * Provider capability (verified from Actor docs — post-search / post-detail):
+ *   author: id, name, url, avatar  (NO headline / company / location)
+ * profile-detail (separate paid mode, not used here) supplies headline,
+ * location, and currentPosition.companyName — deferred to enrichment (M13).
  */
+
+const {
+  isCompanyLinkedInUrl,
+  extractCompanyFromHeadline,
+  normalizeLocationValue,
+} = require("../normalize");
 
 const asString = (value) => {
   if (value == null) return null;
@@ -46,41 +57,64 @@ const mapApifyItem = (raw) => {
       : null) ||
     null;
 
-  const author = authorName || raw.authorProfileUrl || authorObj?.url || authorObj
-    ? {
-        name: authorName,
-        headline: asString(
-          raw.authorHeadline ||
-            raw.authorTitle ||
-            authorObj?.occupation ||
-            authorObj?.position ||
-            authorObj?.headline
-        ),
-        profileUrl: asString(raw.authorProfileUrl || authorObj?.url),
-        company: asString(
-          raw.authorCompany || authorObj?.company || authorObj?.companyName
-        ),
-        location: asString(
-          authorObj?.location ||
-            authorObj?.geoLocation ||
-            raw.authorLocation ||
-            raw.location
-        ),
-      }
-    : null;
+  const profileUrl = asString(raw.authorProfileUrl || authorObj?.url);
+  const headline = asString(
+    raw.authorHeadline ||
+      raw.authorTitle ||
+      authorObj?.occupation ||
+      authorObj?.position ||
+      authorObj?.headline ||
+      authorObj?.title
+  );
+
+  let companyName = asString(
+    raw.authorCompany ||
+      authorObj?.company ||
+      authorObj?.companyName ||
+      extractCompanyFromHeadline(headline)
+  );
+  // Genuine company-page authors: organisation name is the author name.
+  if (!companyName && isCompanyLinkedInUrl(profileUrl) && authorName) {
+    companyName = authorName;
+  }
+
+  const author =
+    authorName || profileUrl || authorObj
+      ? {
+          name: authorName,
+          headline,
+          profileUrl,
+          company: companyName,
+          location: normalizeLocationValue(
+            authorObj?.location ||
+              authorObj?.geoLocation ||
+              raw.authorLocation ||
+              raw.location
+          ),
+        }
+      : null;
 
   const companyObj =
     raw.company && typeof raw.company === "object" ? raw.company : null;
   const companyWebsite = asString(
     companyObj?.website || raw.companyWebsite || raw.website
   );
-  const companyLinkedInUrl = asString(
+  let companyLinkedInUrl = asString(
     companyObj?.linkedinUrl ||
       companyObj?.url ||
       raw.companyLinkedInUrl ||
       raw.companyUrl ||
       raw.authorCompanyUrl
   );
+  // When the post author is a company page, that URL is the company LinkedIn URL.
+  if (!companyLinkedInUrl && isCompanyLinkedInUrl(profileUrl)) {
+    companyLinkedInUrl = profileUrl;
+  }
+  // Never map personal /in/ URLs into company.linkedinUrl.
+  if (companyLinkedInUrl && /linkedin\.com\/in\//i.test(companyLinkedInUrl)) {
+    companyLinkedInUrl = null;
+  }
+
   const company =
     companyWebsite ||
     companyLinkedInUrl ||

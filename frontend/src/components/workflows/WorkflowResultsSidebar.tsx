@@ -36,6 +36,10 @@ import {
   formatLeadDiscoveryHumanReadableCopy,
   shouldCopyLeadDiscoveryHumanReadable,
 } from "@/modules/workflows/leadDiscoveryCopyResults";
+import {
+  formatDataEnrichmentHumanReadableCopy,
+  shouldCopyDataEnrichmentHumanReadable,
+} from "@/modules/workflows/dataEnrichmentCopyResults";
 import { prettyJson } from "@/modules/workflows/inspectorViewModel";
 
 /** Clipboard payload for Final/step Copy — LinkedIn leads use plain text. */
@@ -45,6 +49,9 @@ function resolveCopyClipboardValue(value: unknown): string {
   }
   if (shouldCopyLeadDiscoveryHumanReadable(value)) {
     return formatLeadDiscoveryHumanReadableCopy(value);
+  }
+  if (shouldCopyDataEnrichmentHumanReadable(value)) {
+    return formatDataEnrichmentHumanReadableCopy(value);
   }
   if (typeof value === "string") return value;
   return JSON.stringify(value, null, 2);

@@ -76,6 +76,7 @@ const ALLOWED_NODE_TYPES = new Set([
   "linkedinLeadDiscovery",
   "metaLeadDiscovery",
   "xLeadDiscovery",
+  "dataEnrichment",
   "gmail",
   "gmailTrigger",
   "googleSheets",
@@ -261,6 +262,12 @@ const validateDefinition = (definition) => {
         sanitizeXLeadDiscoveryNodeData,
       } = require("../../services/workflowXLeadDiscovery.service");
       node.data = sanitizeXLeadDiscoveryNodeData(node.data);
+    }
+    if (type === "dataEnrichment" && node.data) {
+      const {
+        sanitizeDataEnrichmentNodeData,
+      } = require("../../services/workflowDataEnrichment.service");
+      node.data = sanitizeDataEnrichmentNodeData(node.data);
     }
     if (type === "googleSheets" && node.data) {
       const {

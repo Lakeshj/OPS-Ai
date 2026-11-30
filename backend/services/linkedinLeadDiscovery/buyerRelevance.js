@@ -36,7 +36,7 @@ const PARTNERSHIP_RE = [
 ];
 
 const SELLER_PROMO_RE = [
-  /\bwe (?:provide|offer|deliver|specialize in|help businesses|help brands)\b/i,
+  /\bwe (?:provide|offer|deliver|specialize in|specialise in|help businesses|help brands)\b/i,
   /\bour (?:agency|team|experts?|services?|solutions?|portfolio|case stud(?:y|ies))\b/i,
   /\b(?:book (?:a |your )?(?:free )?consult(?:ation)?|free consultation|schedule a call|book a call)\b/i,
   /\b(?:hire (?:us|our agency)|work with us|partner with us|contact us (?:today|now|for))\b/i,
@@ -45,16 +45,31 @@ const SELLER_PROMO_RE = [
   /\b(?:we help (?:startups|businesses|brands) (?:grow|scale|rank)|our marketing solutions)\b/i,
   /\b(?:case study|success story):\s/i,
   /\b(?:services? we offer|what we offer|our packages?)\b/i,
+  // Agency self-promotion / client acquisition (not buyer demand)
+  /\b(?:looking for|seeking|want)\b.{0,40}\b(?:new )?(?:clients?|brands?|customers?)\b.{0,40}\b(?:to (?:work|partner|collaborate)|for our (?:agency|services?))\b/i,
+  /\b(?:taking on|onboarding) new clients\b/i,
+  /\b(?:available for|accepting) (?:new )?(?:projects?|clients?|retainers?)\b/i,
+  /\b(?:check out|explore) our (?:services?|offerings?|packages?|portfolio)\b/i,
+  /\b(?:let'?s connect).{0,60}\b(?:if you need|for your (?:brand|marketing|growth))\b/i,
+  /\bgrowth partner for your (?:brand|business)\b/i,
 ];
 
 const RECRUITMENT_RE = [
-  /\b(?:we'?re hiring|now hiring|job opening|open role|join our team|career(?:s)? (?:page|opportunity)|apply (?:now|today)|full[- ]time (?:role|position))\b/i,
-  /\bhiring\s+(?:a\s+)?(?:seo|content|marketing|paid ads|social media)\s+(?:manager|specialist|executive|intern)\b/i,
+  /\b(?:we'?re hiring|now hiring|job opening|open role|join our team|career(?:s)? (?:page|opportunity)|apply (?:now|today)|full[- ]time (?:role|position)|vacanc(?:y|ies)|job description)\b/i,
+  /\bhiring\s+(?:a\s+)?(?:seo|content|marketing|paid ads|social media|digital marketing)\s+(?:manager|specialist|executive|intern|associate|lead)\b/i,
+  /\b(?:looking for|seeking)\s+(?:a\s+)?(?:seo|content|marketing|paid ads|social media|digital marketing)\s+(?:manager|specialist|executive|intern|associate)\s+(?:to join|for our (?:in[- ]house|internal|team))\b/i,
+  /\b(?:in[- ]house|full[- ]time|permanent)\s+(?:seo|marketing|content|ads)\s+(?:role|position|hire)\b/i,
 ];
 
 const INFORMATIONAL_RE = [
   /\b(?:tips? (?:to|for)|how to|ultimate guide|what is|here(?:'| a)re \d+|thread:|carousel:)\b/i,
   /\b(?:lessons? (?:learned|from)|my thoughts on|opinion:)\b/i,
+];
+
+/** Soft networking without a commercial requirement — exclude unless buyer language wins. */
+const NETWORKING_ONLY_RE = [
+  /\b(?:happy to connect|open to (?:connect|networking)|let'?s (?:network|collaborate))\b/i,
+  /\b(?:agency owners?|fellow (?:agencies|marketers)).{0,40}\b(?:connect|network|collab)\b/i,
 ];
 
 const countMatches = (patterns, text) => {
@@ -100,6 +115,7 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
   const seller = countMatches(SELLER_PROMO_RE, text);
   const recruitment = countMatches(RECRUITMENT_RE, text);
   const informational = countMatches(INFORMATIONAL_RE, text);
+  const networking = countMatches(NETWORKING_ONLY_RE, text);
 
   // Soft category overlap via stems appearing in content (not required).
   let categoryHits = 0;
@@ -134,33 +150,58 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
     partnership.n * 14 +
     categoryHits * 6 +
     matchedIntentIds.length * 4;
-  let sellerScore = seller.n * 28 + informational.n * 8;
+  let sellerScore = seller.n * 28 + informational.n * 8 + networking.n * 12;
   if (recruitment.n) sellerScore += 40;
 
   // Agency author alone is NOT exclusion — only seller language is.
+  // Genuine agencies outsourcing / hiring external vendors stay eligible.
   const authorLooksAgency =
     /\bagency\b|\bmarketing\b|\bconsult(?:ant|ing)\b/i.test(authorBlob);
-  if (authorLooksAgency && seller.n === 0 && direct.n + indirect.n > 0) {
-    buyerScore += 8; // agencies outsourcing is valid demand
+  const genuineOutsource =
+    /\b(?:outsource|outsourcing|white[- ]?label|overflow|capacity)\b/i.test(
+      content
+    ) &&
+    /\b(?:agency|partner|freelancer|vendor|provider)\b/i.test(content);
+  if (
+    authorLooksAgency &&
+    seller.n === 0 &&
+    (direct.n + indirect.n > 0 || genuineOutsource)
+  ) {
+    buyerScore += 8;
   }
 
   // Mixed: strong seller promo without separate buyer ask → exclude.
-  const hasStrongBuyer = direct.n > 0 || (indirect.n >= 2 && partnership.n === 0);
+  const hasStrongBuyer =
+    direct.n > 0 ||
+    genuineOutsource ||
+    (indirect.n >= 2 && partnership.n === 0);
   const hasAnyBuyer =
-    direct.n > 0 || indirect.n > 0 || partnership.n > 0 || matchedIntentIds.length > 0;
-  const clearSellerPromo = seller.n >= 2 || (seller.n >= 1 && !hasStrongBuyer);
+    direct.n > 0 ||
+    indirect.n > 0 ||
+    partnership.n > 0 ||
+    matchedIntentIds.length > 0 ||
+    genuineOutsource;
+  const clearSellerPromo =
+    (seller.n >= 2 || (seller.n >= 1 && !hasStrongBuyer)) && !genuineOutsource;
   // Job posts often contain "hiring … SEO" — treat as recruitment when HR signals dominate.
   const clearRecruitment =
     recruitment.n > 0 &&
     (seller.n === 0 || recruitment.n >= seller.n) &&
-    !/\b(?:looking for an? (?:agency|freelancer)|outsource|outsourcing|recommend an? agency)\b/i.test(
+    !/\b(?:looking for an? (?:agency|freelancer)|outsource|outsourcing|recommend an? agency|white[- ]?label)\b/i.test(
       text
     );
+  const clearNetworkingOnly =
+    networking.n > 0 &&
+    !hasStrongBuyer &&
+    seller.n === 0 &&
+    recruitment.n === 0 &&
+    direct.n === 0;
 
   let classification = "irrelevant";
   if (clearRecruitment) classification = "recruitment";
   else if (clearSellerPromo && !hasStrongBuyer) classification = "seller_promo";
-  else if (direct.n > 0) classification = "direct_buyer";
+  else if (clearNetworkingOnly) classification = "informational";
+  else if (direct.n > 0 || genuineOutsource) classification = "direct_buyer";
   else if (partnership.n > 0 && seller.n === 0) classification = "partnership";
   // Tips/guides with only weak indirect phrasing are not buying opportunities.
   else if (informational.n > 0 && direct.n === 0 && partnership.n === 0)
@@ -185,7 +226,9 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
       sellerPromo: seller.n,
       recruitment: recruitment.n,
       informational: informational.n,
+      networking: networking.n,
       categoryHits,
+      genuineOutsource,
     },
   };
 };

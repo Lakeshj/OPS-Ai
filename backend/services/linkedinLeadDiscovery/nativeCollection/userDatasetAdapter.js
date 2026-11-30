@@ -3,8 +3,11 @@
  * Does not fetch LinkedIn HTML.
  */
 
-const { matchKeywordsInText, matchCategoriesForKeywords, normalizeKey } =
-  require("../keywordEngine");
+const {
+  matchKeywordsInText,
+  resolveMatchedCategoryIds,
+  normalizeKey,
+} = require("../keywordEngine");
 
 const asRecord = (value) =>
   value && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -82,7 +85,10 @@ const searchLocal = ({
       matched.push({
         ...row,
         matchedKeywords,
-        matchedCategoryIds: matchCategoriesForKeywords(matchedKeywords),
+        matchedCategoryIds: resolveMatchedCategoryIds(
+          row.content || "",
+          matchedKeywords
+        ),
         _matchedQueries: hits,
       });
     }

@@ -141,6 +141,7 @@ const NODE_ENGINE_CONTRACTS = {
   googleSheets: { cardinality: "N-to-N", pairedItemPolicy: "identity1to1", mergeInputs: 1, isSideEffecting: true },
   metaLeadDiscovery: { cardinality: "1-to-N", pairedItemPolicy: "fanOut", mergeInputs: 1, isSideEffecting: true },
   xLeadDiscovery: { cardinality: "1-to-N", pairedItemPolicy: "fanOut", mergeInputs: 1, isSideEffecting: true },
+  dataEnrichment: { cardinality: "N-to-N", pairedItemPolicy: "identity1to1", mergeInputs: 1, isSideEffecting: true },
   aiGenerate: { cardinality: "N-to-N", pairedItemPolicy: "identity1to1", mergeInputs: 1, isSideEffecting: true },
   xlsxBuilder: { cardinality: "N-to-1", pairedItemPolicy: "fanIn", mergeInputs: 1 },
   aiModelProviderTest: { cardinality: "0-to-1", pairedItemPolicy: "none", mergeInputs: 0, isAuxiliaryProvider: true },

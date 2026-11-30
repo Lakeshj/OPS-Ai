@@ -10,7 +10,7 @@ const { getProviderDescriptor } = require("./providerInterface");
 const { normalizeLeadItems } = require("./normalize");
 const {
   matchKeywordsInText,
-  matchCategoriesForKeywords,
+  resolveMatchedCategoryIds,
 } = require("./keywordEngine");
 const { chunkQueries, runBatches } = require("./nativeCollection/queryBatcher");
 const { dedupeRows } = require("./nativeCollection/dedupe");
@@ -46,16 +46,23 @@ const resolveClient = (spec = {}) => {
   });
 };
 
-const enrichMatches = (rows, queries) =>
+const enrichMatches = (rows, queries, { categoryIds } = {}) =>
   (rows || []).map((row) => {
     const matchedKeywords =
       Array.isArray(row.matchedKeywords) && row.matchedKeywords.length
         ? row.matchedKeywords
         : matchKeywordsInText(row.content || "", queries || []);
-    const matchedCategoryIds =
-      Array.isArray(row.matchedCategoryIds) && row.matchedCategoryIds.length
-        ? row.matchedCategoryIds
-        : matchCategoriesForKeywords(matchedKeywords);
+    const matchedCategoryIds = resolveMatchedCategoryIds(
+      row.content || "",
+      matchedKeywords,
+      {
+        preferredCategoryIds: categoryIds,
+        existingIds:
+          Array.isArray(row.matchedCategoryIds) && row.matchedCategoryIds.length
+            ? row.matchedCategoryIds
+            : null,
+      }
+    );
     return { ...row, matchedKeywords, matchedCategoryIds };
   });
 
@@ -261,7 +268,9 @@ const search = async (spec = {}) => {
     );
   }
 
-  const enriched = enrichMatches(rawRows, queries);
+  const enriched = enrichMatches(rawRows, queries, {
+    categoryIds: spec.categoryIds,
+  });
   const deduped = dedupeRows(enriched);
   const filtered = filterBuyerRelevance(deduped.rows, {
     sortBy: spec.sortBy,
@@ -278,6 +287,7 @@ const search = async (spec = {}) => {
     operation: spec.operation,
     resource: spec.resource || "lead",
     queries,
+    categoryIds: spec.categoryIds,
     collectedAt,
     fixture: false,
   });

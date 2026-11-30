@@ -30,6 +30,8 @@ const HTTP_CREDENTIAL_TYPES = new Set([
 const STRICT_CREDENTIAL_NAME_TYPES = new Set([
   "apify",
   "perigon",
+  "apollo",
+  "hunter",
   "bearer",
   "api_key_header",
   "basic",
@@ -49,6 +51,8 @@ const INSTAGRAM_CREDENTIAL_TYPES = new Set(["instagram"]);
 const FACEBOOK_PAGE_CREDENTIAL_TYPES = new Set(["facebook_page"]);
 const APIFY_CREDENTIAL_TYPES = new Set(["apify"]);
 const PERIGON_CREDENTIAL_TYPES = new Set(["perigon"]);
+const APOLLO_CREDENTIAL_TYPES = new Set(["apollo"]);
+const HUNTER_CREDENTIAL_TYPES = new Set(["hunter"]);
 
 const CREDENTIAL_TYPES = new Set([
   ...HTTP_CREDENTIAL_TYPES,
@@ -58,6 +62,8 @@ const CREDENTIAL_TYPES = new Set([
   ...FACEBOOK_PAGE_CREDENTIAL_TYPES,
   ...APIFY_CREDENTIAL_TYPES,
   ...PERIGON_CREDENTIAL_TYPES,
+  ...APOLLO_CREDENTIAL_TYPES,
+  ...HUNTER_CREDENTIAL_TYPES,
 ]);
 
 const parseConfig = (raw) => oauth2.parseConfig(raw);
@@ -352,6 +358,42 @@ const create = async ({ workspaceId, name, type, secret, config }, authUser) => 
       provider: "perigon",
       sharingScope: normalizeSharingScope(config?.sharingScope),
     });
+  } else if (APOLLO_CREDENTIAL_TYPES.has(type)) {
+    const apiKey = String(
+      secret?.apiKey || secret?.api_key || secret?.token || secret?.accessToken || ""
+    ).trim();
+    if (!apiKey) {
+      throw new AppError(
+        "Apollo API key is required.",
+        400,
+        "VALIDATION_ERROR"
+      );
+    }
+    secretPayload = { apiKey };
+    configJson = JSON.stringify({
+      connected: false,
+      verified: false,
+      provider: "apollo",
+      sharingScope: normalizeSharingScope(config?.sharingScope),
+    });
+  } else if (HUNTER_CREDENTIAL_TYPES.has(type)) {
+    const apiKey = String(
+      secret?.apiKey || secret?.api_key || secret?.token || secret?.accessToken || ""
+    ).trim();
+    if (!apiKey) {
+      throw new AppError(
+        "Hunter API key is required.",
+        400,
+        "VALIDATION_ERROR"
+      );
+    }
+    secretPayload = { apiKey };
+    configJson = JSON.stringify({
+      connected: false,
+      verified: false,
+      provider: "hunter",
+      sharingScope: normalizeSharingScope(config?.sharingScope),
+    });
   } else if (!HTTP_CREDENTIAL_TYPES.has(type)) {
     throw new AppError(
       `Unsupported credential type: ${type}`,
@@ -461,6 +503,8 @@ const API_KEY_EDITABLE_TYPES = new Set([
   ...HTTP_CREDENTIAL_TYPES,
   ...APIFY_CREDENTIAL_TYPES,
   ...PERIGON_CREDENTIAL_TYPES,
+  ...APOLLO_CREDENTIAL_TYPES,
+  ...HUNTER_CREDENTIAL_TYPES,
 ]);
 
 const update = async (credentialId, { name, secret, config }, authUser) => {
@@ -516,6 +560,19 @@ const update = async (credentialId, { name, secret, config }, authUser) => {
         if (apiToken) {
           nextSecret = { apiToken };
           nextConfig = { ...nextConfig, connected: true, provider: "apify" };
+        }
+      } else if (row.type === "apollo" || row.type === "hunter") {
+        const apiKey = String(
+          secret.apiKey || secret.api_key || secret.token || secret.accessToken || ""
+        ).trim();
+        if (apiKey) {
+          nextSecret = { apiKey };
+          nextConfig = {
+            ...nextConfig,
+            connected: false,
+            verified: false,
+            provider: row.type,
+          };
         }
       } else if (row.type === "bearer") {
         const token = String(secret.token || "").trim();
@@ -707,6 +764,8 @@ const CREDENTIAL_ID_KEYS = Object.freeze([
   "credentialId",
   "apifyCredentialId",
   "perigonCredentialId",
+  "apolloCredentialId",
+  "hunterCredentialId",
   "nativeFeedCredentialId",
   "httpCredentialId",
   "authCredentialId",
@@ -1009,6 +1068,8 @@ module.exports = {
   INSTAGRAM_CREDENTIAL_TYPES,
   FACEBOOK_PAGE_CREDENTIAL_TYPES,
   APIFY_CREDENTIAL_TYPES,
+  APOLLO_CREDENTIAL_TYPES,
+  HUNTER_CREDENTIAL_TYPES,
   formatCredential,
   OAUTH_APP_MODE,
   validateGoogleCreate,

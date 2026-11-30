@@ -11,6 +11,7 @@
 
 import type { WorkflowNodeType } from "./types";
 import { LINKEDIN_LEAD_ITEM_FIELDS } from "./linkedinLeadItemFields";
+import { DATA_ENRICHMENT_ITEM_FIELDS } from "./dataEnrichmentItemFields";
 
 // ---------------------------------------------------------------------------
 // Ports
@@ -173,6 +174,7 @@ export type ParamCustomRenderer =
   | "linkedinLeadDiscoveryFields"
   | "metaLeadDiscoveryFields"
   | "xLeadDiscoveryFields"
+  | "dataEnrichmentFields"
   | "googleSheetsColumnMapping";
 
 export interface DisplayOptions {
@@ -2307,6 +2309,29 @@ export const NODE_CONTRACTS: Record<WorkflowNodeType, NodeContract> = {
       "Discover public X/Twitter opportunity posts",
       "Independent of LinkedIn and Meta Lead Discovery executors",
       "Official X API is capability-gated until a Bearer credential exists",
+    ],
+  },
+
+  dataEnrichment: {
+    type: "dataEnrichment",
+    version: 1,
+    category: "Lead Generation",
+    label: "Data Enrichment",
+    inputs: [mainIn()],
+    outputs: [mainOut, errorOut],
+    cardinality: "N-to-N",
+    pairedItemPolicy: "identity1to1",
+    settings: SETTINGS_ACTION,
+    capabilities: CAP_ACTION,
+    isSideEffecting: true,
+    params: [],
+    itemOutputFields: [...DATA_ENRICHMENT_ITEM_FIELDS],
+    dirtyTriggers: ["params", "edges", "pin", "disabled"],
+    edgeCases: [
+      "Independent Step 2 enrichment — does not rewrite Lead Discovery executors",
+      "Default: enrich missing fields only; preserve nonempty values",
+      "Apollo personal email / mobile reveal disabled by default",
+      "Apify and Hunter adapters are capability-gated",
     ],
   },
 };

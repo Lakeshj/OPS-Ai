@@ -270,6 +270,48 @@ const getXLeadDiscoveryCatalog = asyncHandler(async (req, res) => {
   res.json(getCatalog());
 });
 
+const getDataEnrichmentCatalog = asyncHandler(async (req, res) => {
+  const {
+    getDataEnrichmentCatalog: getCatalog,
+  } = require("../../services/workflowDataEnrichment.service");
+  res.json(getCatalog());
+});
+
+const testDataEnrichmentApollo = asyncHandler(async (req, res) => {
+  const credentials = require("./credentials.service");
+  const {
+    testApolloConnection,
+  } = require("../../services/workflowDataEnrichment.service");
+  const credentialId = String(req.body?.credentialId || "").trim();
+  const workspaceId = String(req.body?.workspaceId || "").trim();
+  if (!credentialId || !workspaceId) {
+    return res.status(400).json({
+      ok: false,
+      code: "VALIDATION_ERROR",
+      message: "credentialId and workspaceId are required.",
+    });
+  }
+  try {
+    const cred = await credentials.getForWorkspace(credentialId, workspaceId);
+    if (!cred || cred.type !== "apollo") {
+      return res.status(400).json({
+        ok: false,
+        code: "DATA_ENRICHMENT_APOLLO_CREDENTIAL_REQUIRED",
+        message: "Select an Apollo credential.",
+      });
+    }
+    const result = await testApolloConnection({ credential: cred });
+    // Never surface the API key. Auth failures must not log the user out.
+    return res.json(result);
+  } catch (err) {
+    return res.status(200).json({
+      ok: false,
+      code: err.code || "DATA_ENRICHMENT_APOLLO_ERROR",
+      message: err.message || "Apollo connection test failed.",
+    });
+  }
+});
+
 const getLeadDiscoveryApifyUsage = asyncHandler(async (req, res) => {
   const credentials = require("./credentials.service");
   let credential = null;
@@ -1400,6 +1442,8 @@ module.exports = {
   getLinkedInLeadDiscoveryUsage,
   getMetaLeadDiscoveryCatalog,
   getXLeadDiscoveryCatalog,
+  getDataEnrichmentCatalog,
+  testDataEnrichmentApollo,
   getLeadDiscoveryApifyUsage,
   testLinkedInNativeFeed,
   testLinkedInPerigon,

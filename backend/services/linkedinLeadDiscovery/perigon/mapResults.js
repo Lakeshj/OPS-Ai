@@ -15,6 +15,12 @@ const asNumber = (value) => {
   return Number.isFinite(n) ? n : null;
 };
 
+const {
+  isCompanyLinkedInUrl,
+  extractCompanyFromHeadline,
+  normalizeLocationValue,
+} = require("../normalize");
+
 const mapAuthor = (author) => {
   if (!author || typeof author !== "object") return null;
   const name = asString(
@@ -24,13 +30,18 @@ const mapAuthor = (author) => {
   const headline = asString(
     author.title || author.occupation || author.headline
   );
+  let company = asString(author.company || author.companyName);
+  if (!company) company = extractCompanyFromHeadline(headline);
+  if (!company && isCompanyLinkedInUrl(profileUrl) && name) company = name;
   if (!name && !profileUrl) return null;
   return {
     name,
     headline,
     profileUrl,
-    company: null,
-    location: asString(author.location || author.geo || author.geoLocation),
+    company,
+    location: normalizeLocationValue(
+      author.location || author.geo || author.geoLocation
+    ),
     username: asString(author.username || author.publicIdentifier),
     type: asString(author.type),
   };

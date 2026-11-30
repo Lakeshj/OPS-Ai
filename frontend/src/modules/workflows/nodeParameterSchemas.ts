@@ -2821,6 +2821,15 @@ export const NODE_PARAMETER_SCHEMAS: Record<WorkflowNodeType, ParamDescriptor[]>
       },
     ],
 
+    dataEnrichment: [
+      {
+        name: "dataEnrichmentConfig",
+        displayName: "Data Enrichment",
+        type: "json",
+        customRenderer: "dataEnrichmentFields",
+      },
+    ],
+
     linkedinLeadDiscovery: [
       {
         name: "operation",

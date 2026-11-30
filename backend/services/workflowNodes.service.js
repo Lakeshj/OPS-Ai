@@ -3346,6 +3346,12 @@ const handlers = {
     } = require("./workflowXLeadDiscovery.service");
     return executeXLeadDiscoveryNode(node, context);
   },
+  dataEnrichment: async (node, context) => {
+    const {
+      executeDataEnrichmentNode,
+    } = require("./workflowDataEnrichment.service");
+    return executeDataEnrichmentNode(node, context);
+  },
   gmail: async (node, context) => {
     const { executeGoogleNode } = require("./workflowGoogleNodes.service");
     return executeGoogleNode(node, context);

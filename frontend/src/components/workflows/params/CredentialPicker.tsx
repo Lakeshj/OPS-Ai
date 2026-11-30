@@ -65,6 +65,8 @@ const MANAGEABLE_API_KEY_TYPES = new Set<WorkflowCredentialType>([
   "query_param",
   "apify",
   "perigon",
+  "apollo",
+  "hunter",
 ]);
 
 export function CredentialPicker({

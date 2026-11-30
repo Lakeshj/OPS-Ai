@@ -64,6 +64,7 @@ export type WorkflowNodeType =
   | "linkedinLeadDiscovery"
   | "metaLeadDiscovery"
   | "xLeadDiscovery"
+  | "dataEnrichment"
   | "gmail"
   | "gmailTrigger"
   | "googleSheets"
@@ -239,7 +240,9 @@ export type WorkflowCredentialType =
   | "instagram"
   | "facebook_page"
   | "apify"
-  | "perigon";
+  | "perigon"
+  | "apollo"
+  | "hunter";
 
 export interface WorkflowCredential {
   id: string;
@@ -398,6 +401,18 @@ export const CREDENTIAL_TYPE_FIELDS: Record<
     connectAction: "Add Perigon API key",
     fields: [{ key: "apiKey", label: "API key", secret: true }],
   },
+  apollo: {
+    label: "Apollo.ai",
+    accountLabel: "Apollo Account",
+    connectAction: "Add Apollo API key",
+    fields: [{ key: "apiKey", label: "API key", secret: true }],
+  },
+  hunter: {
+    label: "Hunter.io",
+    accountLabel: "Hunter Account",
+    connectAction: "Add Hunter API key",
+    fields: [{ key: "apiKey", label: "API key", secret: true }],
+  },
 };
 
 export type WorkflowOperator =
@@ -541,7 +556,13 @@ export interface WorkflowNodeData {
     | "discover_by_category"
     | "discover_by_custom_keywords"
     | "search_posts"
-    | "get_post_details";
+    | "get_post_details"
+    | "enrich_lead"
+    | "enrich_person"
+    | "enrich_company"
+    | "find_work_email"
+    | "verify_work_email"
+    | "extract_requirement_details";
   /** Google Ads / Meta Ads / Instagram / Facebook Page */
   resource?: string;
   pageId?: string;
@@ -581,6 +602,18 @@ export interface WorkflowNodeData {
   nativeDatasetJson?: string;
   datasetPosts?: Array<Record<string, unknown>>;
   perigonCredentialId?: string;
+  /** Data Enrichment (M13.1) */
+  selectedFields?: string[];
+  inputMap?: Record<string, string>;
+  enrichMissingOnly?: boolean;
+  refreshExisting?: boolean;
+  revealPersonalEmails?: boolean;
+  revealPhoneNumber?: boolean;
+  maxLeads?: number;
+  maxExternalLookups?: number;
+  cacheTtlHours?: number;
+  apolloCredentialId?: string;
+  hunterCredentialId?: string;
   contentType?: string;
   authorTitle?: string;
   mediaId?: string;

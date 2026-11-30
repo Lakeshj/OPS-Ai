@@ -227,12 +227,115 @@ const matchCategoriesForKeywords = (matchedKeywords) => {
   return [...ids];
 };
 
+const INTENT_OPENER_STRIP_RE =
+  /^(looking for|need(?: an?)?|seeking|hiring|exploring|shortlisting|onboarding|suggest(?:ing)?|outsourcing|required)\s+/i;
+
+const ROLE_TOKEN_RE =
+  /\b(agency|agencies|freelancer|freelancers|consultant|consultants|professional|professionals|partner|partners|vendor|vendors|provider|providers|expert|experts|specialist|specialists|services?)\b/i;
+
+/**
+ * Flexible stem match so "digital marketing professional or agency"
+ * still maps to Digital Marketing even when the exact library stem
+ * "digital marketing agency" is not a contiguous substring.
+ */
+const stemMatchesContent = (hay, stem) => {
+  const n = normalizeKey(stem);
+  if (!n) return false;
+  if (hay.includes(n)) return true;
+  const words = n.split(/\s+/).filter(Boolean);
+  if (words.length < 2) return false;
+  const core = words.filter(
+    (w) => !/^(agency|agencies|services?|partner|partners|consultant|consultants)$/i.test(w)
+  );
+  if (!core.length || !core.every((w) => hay.includes(w))) return false;
+  const stemHasRole = words.some((w) =>
+    /^(agency|agencies|services?|partner|partners|consultant|consultants)$/i.test(w)
+  );
+  return !stemHasRole || ROLE_TOKEN_RE.test(hay);
+};
+
+/**
+ * Classify service categories from post content (not only the search query).
+ * Preserves all 10 categories / 140 keywords / stems — matching only.
+ */
+const matchCategoriesFromContent = (text, { preferredCategoryIds } = {}) => {
+  const hay = normalizeKey(text);
+  if (!hay) return [];
+  const preferred =
+    Array.isArray(preferredCategoryIds) && preferredCategoryIds.length
+      ? preferredCategoryIds.filter((id) => CATEGORY_BY_ID[id])
+      : null;
+  const cats =
+    preferred && preferred.length
+      ? [
+          ...SERVICE_CATEGORIES.filter((c) => preferred.includes(c.id)),
+          ...SERVICE_CATEGORIES.filter((c) => !preferred.includes(c.id)),
+        ]
+      : SERVICE_CATEGORIES;
+
+  const ids = [];
+  const seen = new Set();
+  for (const cat of cats) {
+    let hit = false;
+    for (const stem of cat.serviceStems || []) {
+      if (stemMatchesContent(hay, stem)) {
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) {
+      for (const kw of cat.keywords) {
+        const nkw = normalizeKey(kw);
+        if (nkw.length >= 10 && hay.includes(nkw)) {
+          hit = true;
+          break;
+        }
+        const stripped = normalizeKey(
+          String(kw || "").replace(INTENT_OPENER_STRIP_RE, "")
+        );
+        if (stripped.length >= 10 && hay.includes(stripped)) {
+          hit = true;
+          break;
+        }
+      }
+    }
+    if (hit && !seen.has(cat.id)) {
+      seen.add(cat.id);
+      ids.push(cat.id);
+    }
+  }
+  return ids;
+};
+
+/**
+ * Merge query-keyword category matches with content-based classification.
+ */
+const resolveMatchedCategoryIds = (
+  content,
+  matchedKeywords,
+  { preferredCategoryIds, existingIds } = {}
+) => {
+  if (Array.isArray(existingIds) && existingIds.length) {
+    return existingIds.map(String).filter((id) => CATEGORY_BY_ID[id]);
+  }
+  const fromKeywords = matchCategoriesForKeywords(matchedKeywords || []);
+  const fromContent = matchCategoriesFromContent(content || "", {
+    preferredCategoryIds,
+  });
+  return uniquePreserveOrder([...fromKeywords, ...fromContent]).filter(
+    (id) => CATEGORY_BY_ID[id]
+  );
+};
+
 module.exports = {
   buildSearchQueries,
   resolveCategoryIds,
   resolveIntentIds,
   matchKeywordsInText,
   matchCategoriesForKeywords,
+  matchCategoriesFromContent,
+  resolveMatchedCategoryIds,
+  stemMatchesContent,
   uniquePreserveOrder,
   normalizeKey,
   applyIntentTemplate,
