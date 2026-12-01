@@ -120,6 +120,10 @@ export function GoogleSheetsColumnMappingField({
     .map((m) => String(m.header || "").trim())
     .filter(Boolean);
   const currentMatch = String(values.matchColumn || "").trim();
+  const configuredHeaderCount = matchOptions.length;
+  const blankHeaderCount = mappings.filter(
+    (m) => !String(m.header || "").trim()
+  ).length;
 
   const patch = (partial: Partial<WorkflowNodeData>) =>
     onChange({ ...values, ...partial });
@@ -197,6 +201,24 @@ export function GoogleSheetsColumnMappingField({
 
   return (
     <div className="space-y-3">
+      <div className="rounded-md border border-border/50 bg-muted/20 px-2 py-1.5 text-[10px] text-muted-foreground">
+        Header mapping:{" "}
+        <span className="text-foreground">{configuredHeaderCount}</span> configured
+        {blankHeaderCount > 0 ? (
+          <>
+            {" · "}
+            <span className="text-foreground">{blankHeaderCount}</span> blank
+          </>
+        ) : null}
+        {duplicates.length > 0 ? (
+          <>
+            {" · "}
+            <span className="text-destructive">duplicate headers</span>
+          </>
+        ) : null}
+        . Matching uses sheet header names as written — avoid generic Column N
+        labels. Refresh the sheet in Range/locator to validate live headers.
+      </div>
       {needsMatchColumn ? (
         <div className="space-y-1.5 rounded-md border border-border/60 p-2">
           <Label className="text-xs">Matching column</Label>

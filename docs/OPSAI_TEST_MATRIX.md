@@ -30,6 +30,8 @@ Changed layer only.
 | Sheets/Enrichment M13.2.4 | `cd backend && node scripts/smoke-workflow-google-sheets-m1324.js`; `cd frontend && npx tsx scripts/smoke-data-enrichment-presentation-m1324.ts` |
 | Sheets/Excel M13.2.4A | `cd backend && node scripts/smoke-workflow-google-sheets-m1324.js`; `cd backend && node scripts/smoke-workflow-google-sheets-m10316.js`; `cd backend && node scripts/smoke-xlsx-builder-header-m1324a.js` (offline). Live enrich/Sheets/LinkedIn timing remain manual until credentials + deploy. |
 | Preflight/retry M13.2.4B | `cd backend && node scripts/smoke-workflow-preflight-m1324b.js` (offline). |
+| Sheets alignment M13.2.5 | `cd backend && node scripts/smoke-workflow-google-sheets-m1325.js` (offline prod-shaped gap/shift/dup fixtures). |
+| Apify dataset inspect M13.2.5A | Read-only: `APIFY_DATASET_INSPECT=1 APIFY_RUN_ID=<id> node scripts/diagnose-apify-enrichment-dataset-m1325a.js` (no Actor start; needs prod credential/host). |
 | Schedule Trigger M10.3.17 date/time UX | `cd backend && node scripts/smoke-workflow-schedule-m10317.js`; `cd frontend && npx tsx scripts/smoke-schedule-m10317.ts` |
 | GSC MCP plugin | `cd plugins/gsc-mcp && npm test` (or `cd backend && npm run test:gsc-mcp`) |
 | GA4 MCP plugin | `cd backend && npm run test:ga4-mcp` |

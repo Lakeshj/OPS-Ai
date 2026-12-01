@@ -62,30 +62,32 @@ const makeSheetStore = (initial = []) => {
     }
     if (method === "PUT") {
       const values = Array.isArray(body?.values) ? body.values : [];
-      // Multi-row PUT (header insert above existing data).
-      if (values.length > 1) {
+      const valuesSeg = String(u).split("/values/")[1] || "";
+      const rangePart = decodeURIComponent(valuesSeg.split("?")[0] || "");
+      const m = rangePart.match(/!A(\d+)/i) || rangePart.match(/^A(\d+)/i);
+      const startIdx = m ? Number(m[1]) - 1 : 0;
+      // Header-only rewrite of A1:… when explicitly starting at row 1 with one row,
+      // or legacy multi-row insert-from-top when range begins at A1 and covers rewrite.
+      if (values.length > 1 && startIdx === 0 && /!A1:/i.test(rangePart)) {
         for (let i = 0; i < values.length; i += 1) {
           grid[i] = [...(values[i] || [])];
         }
-        grid.length = values.length;
-        return {
-          ok: true,
-          status: 200,
-          body: { updatedCells: values.reduce((n, r) => n + (r?.length || 0), 0) },
-        };
-      }
-      const row = values[0] || [];
-      if (/A1:/.test(decodeURIComponent(u)) || /A1%3A/.test(u) || /A1:/.test(u)) {
-        grid[0] = [...row];
+        grid.length = Math.max(grid.length, values.length);
       } else {
-        const valuesSeg = String(u).split("/values/")[1] || "";
-        const rangePart = decodeURIComponent(valuesSeg.split("?")[0] || "");
-        const m =
-          rangePart.match(/!A(\d+)/i) || rangePart.match(/^A(\d+)/i);
-        const idx = m ? Number(m[1]) - 1 : grid.length;
-        grid[idx] = [...row];
+        for (let i = 0; i < values.length; i += 1) {
+          grid[startIdx + i] = [...(values[i] || [])];
+        }
       }
-      return { ok: true, status: 200, body: { updatedCells: row.length } };
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          updatedCells: values.reduce((n, r) => n + (r?.length || 0), 0),
+          updatedRange: rangePart.includes("!")
+            ? rangePart
+            : `Leads!${rangePart}`,
+        },
+      };
     }
     if (method === "POST" && /:append/.test(u)) {
       const rows = body?.values || [];

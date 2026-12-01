@@ -186,6 +186,8 @@ const enrichItems = async ({
     enriched: 0,
     skipped: 0,
     unmatched: 0,
+    localFieldsApplied: 0,
+    externalFieldsApplied: 0,
     review: 0,
     failed: 0,
     notProcessed: 0,
@@ -589,9 +591,48 @@ const enrichItems = async ({
       });
       itemStatus.applied = merged.applied;
       report.fieldsPopulated += merged.applied.length;
-      if (merged.applied.length) {
-        if (itemStatus.status === "skipped") itemStatus.status = "enriched";
-        report.enriched += 1;
+
+      const externalApplied = merged.applied.filter((p) => {
+        const meta = merged.item?._enrichment?.fields?.[p];
+        return meta && meta.provider && meta.provider !== "opsai_native";
+      });
+      const localApplied = merged.applied.filter((p) => {
+        const meta = merged.item?._enrichment?.fields?.[p];
+        return !meta || meta.provider === "opsai_native";
+      });
+      itemStatus.externalFieldsApplied = externalApplied.length;
+      itemStatus.localFieldsApplied = localApplied.length;
+      report.externalFieldsApplied =
+        (report.externalFieldsApplied || 0) + externalApplied.length;
+      report.localFieldsApplied =
+        (report.localFieldsApplied || 0) + localApplied.length;
+
+      // Status / counters must agree with UI (enrichmentStatus on the item).
+      // Do not count a lead as enriched when provider match failed and only
+      // local/native fields (or nothing durable) were applied after unmatched.
+      if (itemStatus.status === "unmatched") {
+        if (externalApplied.length) {
+          itemStatus.status = "partial";
+          report.enriched += 1;
+        }
+        // else: remain unmatched; do not increment enriched
+      } else if (merged.applied.length) {
+        if (itemStatus.status === "skipped") {
+          itemStatus.status =
+            externalApplied.length && localApplied.length
+              ? "partial"
+              : externalApplied.length
+                ? "enriched"
+                : localApplied.length
+                  ? "partial"
+                  : "enriched";
+        }
+        if (
+          itemStatus.status === "enriched" ||
+          itemStatus.status === "partial"
+        ) {
+          report.enriched += 1;
+        }
       } else if (itemStatus.status === "skipped") {
         itemStatus.reason = itemStatus.reason || "nothing_applied";
         report.skipped += 1;

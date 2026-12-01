@@ -116,6 +116,9 @@ export function resolveDataEnrichmentOutputPresentation(args: {
       String(r.enrichmentStatus || "") === "enriched" ||
       String(r.enrichmentStatus || "") === "partial"
   ).length;
+  const unmatched = rows.filter(
+    (r) => String(r.enrichmentStatus || "") === "unmatched"
+  ).length;
   const skipped = rows.filter(
     (r) => String(r.enrichmentStatus || "") === "skipped"
   ).length;
@@ -145,10 +148,11 @@ export function resolveDataEnrichmentOutputPresentation(args: {
       lines: [
         { label: "Leads", value: String(rows.length) },
         { label: "Enriched", value: String(enriched) },
+        { label: "Unmatched", value: String(unmatched) },
         { label: "Skipped", value: String(skipped) },
         { label: "Failed", value: String(failed) },
       ],
-      text: `${rows.length} lead(s) · enriched ${enriched} · skipped ${skipped} · failed ${failed}`,
+      text: `${rows.length} lead(s) · enriched ${enriched} · unmatched ${unmatched} · skipped ${skipped} · failed ${failed}`,
       listRows,
     },
   ];

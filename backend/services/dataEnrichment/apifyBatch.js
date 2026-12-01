@@ -26,28 +26,52 @@ const pickProfileRow = (items, requestedUrl) => {
   const pubWanted = req.includes("/in/")
     ? req.split("/in/")[1]?.split(/[?#/]/)[0]
     : "";
-  const matched =
-    list.find((r) => {
-      if (!r || typeof r !== "object") return false;
-      const url = normKey(r.url || r.linkedinUrl || r.profileUrl || "");
-      const pub = String(r.publicIdentifier || "").toLowerCase();
-      if (url && req && (url === req || url.includes(pubWanted) || req.includes(pub))) {
-        return true;
-      }
-      if (pubWanted && pub && pub === pubWanted) return true;
-      return false;
-    }) ||
-    list.find(
-      (r) =>
-        r &&
-        (r.source === "profile-detail" ||
-          r.headline != null ||
-          r.publicIdentifier ||
-          r.profileId)
-    ) ||
-    list[0] ||
-    null;
-  return matched;
+  // Prefer strict identity match — never fall back to an unrelated multi-row result.
+  const matched = list.find((r) => {
+    if (!r || typeof r !== "object") return false;
+    const url = normKey(r.url || r.linkedinUrl || r.profileUrl || "");
+    const pub = String(r.publicIdentifier || "").toLowerCase();
+    if (pubWanted && pub && pub === pubWanted) return true;
+    if (
+      url &&
+      req &&
+      pubWanted &&
+      (url.includes(`/in/${pubWanted}`) || (pub && req.includes(pub)))
+    ) {
+      return true;
+    }
+    if (
+      url &&
+      req &&
+      (url === req || url.replace(/\/$/, "") === req.replace(/\/$/, ""))
+    ) {
+      return true;
+    }
+    return false;
+  });
+  if (matched) return matched;
+  // Single-result responses often omit mirrored URL fields. Accept only when
+  // there is exactly one profile-like row AND it does not contradict the
+  // requested public identifier.
+  if (list.length === 1) {
+    const only = list[0];
+    if (!only || typeof only !== "object") return null;
+    const pub = String(only.publicIdentifier || "").toLowerCase();
+    const url = normKey(only.url || only.linkedinUrl || only.profileUrl || "");
+    if (pubWanted && pub && pub !== pubWanted) return null;
+    if (pubWanted && url && !url.includes(`/in/${pubWanted}`)) return null;
+    if (
+      only.source === "profile-detail" ||
+      only.headline != null ||
+      only.publicIdentifier ||
+      only.profileId ||
+      only.firstName ||
+      only.lastName
+    ) {
+      return only;
+    }
+  }
+  return null;
 };
 
 const createApifyLookupSession = ({

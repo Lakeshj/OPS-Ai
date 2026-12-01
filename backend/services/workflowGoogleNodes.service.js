@@ -1098,6 +1098,188 @@ const columnIndexToLetter = (index) => {
   return out || "A";
 };
 
+/** A1 column letters → 0-based index (A → 0, Z → 25, AA → 26). */
+const letterToColumnIndex = (letters) => {
+  const s = String(letters || "")
+    .toUpperCase()
+    .replace(/[^A-Z]/g, "");
+  if (!s) return 0;
+  let n = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    n = n * 26 + (s.charCodeAt(i) - 64);
+  }
+  return Math.max(0, n - 1);
+};
+
+/**
+ * Parse Sheets updatedRange / A1 into { startCol, startRow, endCol, endRow }.
+ * Handles sheet titles with spaces/quotes: 'Sales BD 2026'!A2:U14
+ */
+const parseA1Range = (a1) => {
+  const raw = String(a1 || "").trim();
+  const bang = raw.lastIndexOf("!");
+  const cellPart = bang >= 0 ? raw.slice(bang + 1) : raw;
+  const m = cellPart.match(
+    /^\$?([A-Za-z]+)\$?(\d+)(?::\$?([A-Za-z]+)?\$?(\d+)?)?$/
+  );
+  if (!m) return null;
+  return {
+    startCol: letterToColumnIndex(m[1]),
+    startRow: Number(m[2]),
+    endCol: letterToColumnIndex(m[3] || m[1]),
+    endRow: Number(m[4] || m[2]),
+  };
+};
+
+/**
+ * Last 0-based row index in `values` that has any non-empty cell.
+ * Does NOT use spreadsheet grid rowCount / formatting-only extent.
+ */
+const findLastOccupiedRowIndex = (values) => {
+  const rows = Array.isArray(values) ? values : [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i] || [];
+    if (
+      row.some((c) => {
+        if (c == null) return false;
+        if (typeof c === "object") return true; // formula / extended value
+        return String(c).trim() !== "";
+      })
+    ) {
+      return i;
+    }
+  }
+  return -1;
+};
+
+/**
+ * Trim trailing blank header cells. Never invent "colN" / "Column N" labels.
+ * Preserves interior blanks so column indexes stay aligned to the sheet.
+ */
+const sanitizeSheetHeaders = (row) => {
+  const cells = Array.isArray(row) ? row.map((h) => normalizeHeaderName(h)) : [];
+  let end = cells.length;
+  while (end > 0 && !cells[end - 1]) end -= 1;
+  return cells.slice(0, end);
+};
+
+const isSyntheticHeaderLabel = (value) =>
+  /^col\d+$/i.test(String(value || "").trim()) ||
+  /^column\s*\d+$/i.test(String(value || "").trim());
+
+/** First column index from a values range like A:Z, C1:Z, or Sheet!B:D. */
+const resolveRangeStartColIndex = (rangePart) => {
+  const cell = String(rangePart || "")
+    .trim()
+    .split("!")
+    .pop();
+  const m = String(cell || "").match(/^\$?([A-Za-z]+)/);
+  return m ? letterToColumnIndex(m[1]) : 0;
+};
+
+/**
+ * Explicit append after the last occupied row in the intended table columns,
+ * starting at startColIndex (usually 0 = column A). Avoids values.append
+ * logical-table detection that jumps empty gaps or shifts horizontally.
+ */
+const appendRowsAtTableEnd = async ({
+  credentialId,
+  workspaceId,
+  spreadsheetId,
+  sheet,
+  existingValues,
+  values,
+  startColIndex = 0,
+  valueInputMode,
+  expectedStartColIndex = 0,
+}) => {
+  const matrix = Array.isArray(values) ? values : [];
+  if (!matrix.length) {
+    return { updatedRange: null, appended: 0, nextRow: null };
+  }
+  const width = Math.max(...matrix.map((r) => (r || []).length), 1);
+  const lastIdx = findLastOccupiedRowIndex(existingValues);
+  const nextRow = lastIdx + 2; // 0-based index → next 1-based sheet row
+  const startCol = columnIndexToLetter(startColIndex);
+  const endCol = columnIndexToLetter(startColIndex + width - 1);
+  const endRow = nextRow + matrix.length - 1;
+  const destRange = sheet
+    ? `${sheet}!${startCol}${nextRow}:${endCol}${endRow}`
+    : `${startCol}${nextRow}:${endCol}${endRow}`;
+
+  // Refuse to clobber non-empty cells in the destination window.
+  // existingValues are already scoped to the configured fetch range, so column
+  // indexes are relative (0 = first column of that range), while destRange uses
+  // absolute sheet columns via startColIndex.
+  for (let r = 0; r < matrix.length; r += 1) {
+    const existing = existingValues[nextRow - 1 + r] || [];
+    for (let c = 0; c < width; c += 1) {
+      const cell = existing[c];
+      const occupied =
+        cell != null &&
+        (typeof cell === "object" || String(cell).trim() !== "");
+      if (occupied) {
+        const err = new Error(
+          `Google Sheets write blocked: destination ${destRange} would overwrite existing values or formulas. Resolve the sheet layout or choose a clear append area.`
+        );
+        err.code = "GOOGLE_SHEETS_OVERWRITE_GUARD";
+        err.details = {
+          destRange,
+          row: nextRow + r,
+          absoluteCol: startColIndex + c,
+        };
+        throw err;
+      }
+    }
+  }
+
+  const res = await googleApiRequest({
+    credentialId,
+    workspaceId,
+    requiredType: "google_sheets",
+    url: `${sheetsValuesUrl(spreadsheetId, destRange)}?valueInputOption=${encodeURIComponent(valueInputMode)}`,
+    method: "PUT",
+    body: {
+      values: matrix.map((row) =>
+        (row || []).map((c) => toSheetCell(c, { valueInputMode }))
+      ),
+    },
+  });
+
+  const updatedRange =
+    res.body?.updatedRange ||
+    res.body?.updates?.updatedRange ||
+    destRange;
+  const parsed = parseA1Range(updatedRange);
+  if (
+    parsed &&
+    Number(parsed.startCol) !== Number(expectedStartColIndex)
+  ) {
+    const err = new Error(
+      `Google Sheets write integrity failure: expected append to start at column ${columnIndexToLetter(expectedStartColIndex)}, but provider wrote ${updatedRange}. No further automatic shifting will be treated as success.`
+    );
+    err.code = "GOOGLE_SHEETS_WRITE_ALIGNMENT";
+    err.details = {
+      expectedStartColIndex,
+      actualStartColIndex: parsed.startCol,
+      expectedRange: destRange,
+      updatedRange,
+    };
+    throw err;
+  }
+
+  return {
+    updatedRange,
+    appended: matrix.length,
+    nextRow,
+    destRange,
+    providerBody: {
+      updatedCells: res.body?.updatedCells ?? null,
+      updatedRows: res.body?.updatedRows ?? null,
+    },
+  };
+};
+
 const sheetsValuesUrl = (spreadsheetId, range) =>
   `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`;
 
@@ -1443,7 +1625,11 @@ const isBlankWriteItem = (it) => {
 const writableItems = (allItems) =>
   (Array.isArray(allItems) ? allItems : []).filter((it) => !isBlankWriteItem(it));
 
-/** Serialize writes to the same spreadsheet+tab so two runs cannot both seed headers. */
+/**
+ * Serialize writes to the same spreadsheet+tab so two runs cannot both seed headers.
+ * Process-local only (in-memory Map). This is NOT distributed cross-process / multi-host
+ * locking — concurrent workers on different Node processes can still race.
+ */
 const sheetWriteLocks = new Map();
 
 const withSheetWriteLock = async (key, fn) => {
@@ -1541,11 +1727,10 @@ const classifySheetHeaderState = ({
   }
   const first = values[0] || [];
   if (headerRowMatchesExpected(first, expectedHeaders)) {
+    // Keep positional blanks; never invent colN/Column N labels for writes.
     return {
       kind: "headers",
-      headers: (first || []).map((h, i) =>
-        normalizeHeaderName(h) || `col${i + 1}`
-      ),
+      headers: sanitizeSheetHeaders(first),
     };
   }
   return { kind: "data_without_headers", headers: [] };
@@ -1582,6 +1767,7 @@ const dataMatrixForHeaders = (
       it
     );
     return headers.map((h) => {
+      if (!h || isSyntheticHeaderLabel(h)) return "";
       const key = normalizeHeaderKey(h);
       const mapping = mappings.find((m) => normalizeHeaderKey(m.header) === key);
       const presentFlag =
@@ -1623,9 +1809,9 @@ const writeHeaderRow = async ({
   headers,
   valueInputMode,
 }) => {
-  const safeHeaders = headers.map((h) =>
-    toSheetCell(h, { valueInputMode })
-  );
+  const safeHeaders = headers
+    .filter((h) => h && !isSyntheticHeaderLabel(h))
+    .map((h) => toSheetCell(h, { valueInputMode }));
   const endCol = columnIndexToLetter(Math.max(safeHeaders.length, 1) - 1);
   const headerRange = sheet
     ? `${sheet}!A1:${endCol}1`
@@ -2030,17 +2216,28 @@ const runSheets = async (node, context, item, allItems) => {
       let headersWritten = false;
       let columnsAdded = [];
       let headers = expectedHeaders;
+      let existingValues = [];
       if (hasHeaderRow) {
-        const existingValues = await fetchSheetValues({
+        existingValues = await fetchSheetValues({
           credentialId,
           workspaceId: context.workspaceId,
           spreadsheetId,
           range,
         });
         const prepared = await prepareSheetHeaders({ existingValues });
-        headers = prepared.headers;
+        existingValues = prepared.existingValues || existingValues;
+        headers = sanitizeSheetHeaders(
+          Array.isArray(existingValues?.[0]) ? existingValues[0] : prepared.headers
+        );
         headersWritten = prepared.headersWritten;
         columnsAdded = prepared.columnsAdded;
+      } else {
+        existingValues = await fetchSheetValues({
+          credentialId,
+          workspaceId: context.workspaceId,
+          spreadsheetId,
+          range,
+        });
       }
       const values = hasHeaderRow
         ? dataMatrixForHeaders(
@@ -2057,23 +2254,54 @@ const runSheets = async (node, context, item, allItems) => {
             parseList(data.columnOrder),
             matrixOpts
           );
-      const res = await googleApiRequest({
+      const tableStartCol = resolveRangeStartColIndex(rangePart);
+      logSheets("append_planned", {
+        runId: context.runId || context.currentRunId || null,
+        nodeId: node.id || context.currentNodeId || null,
+        spreadsheetId,
+        sheet,
+        operation: "appendRows",
+        rangePart,
+        tableStartCol,
+        lastOccupiedRowIndex: findLastOccupiedRowIndex(existingValues),
+        rowsToAppend: values.length,
+        headersCount: headers.length,
+      });
+      const appendResult = await appendRowsAtTableEnd({
         credentialId,
         workspaceId: context.workspaceId,
-        requiredType: "google_sheets",
-        url: `${sheetsValuesUrl(spreadsheetId, range)}:append?valueInputOption=${encodeURIComponent(valueInputMode)}`,
-        method: "POST",
-        body: { values },
+        spreadsheetId,
+        sheet,
+        existingValues,
+        values,
+        startColIndex: tableStartCol,
+        expectedStartColIndex: tableStartCol,
+        valueInputMode,
+      });
+      logSheets("append_completed", {
+        runId: context.runId || context.currentRunId || null,
+        nodeId: node.id || context.currentNodeId || null,
+        spreadsheetId,
+        sheet,
+        operation: "appendRows",
+        appended: appendResult.appended,
+        updatedRange: appendResult.updatedRange,
+        destRange: appendResult.destRange,
+        nextRow: appendResult.nextRow,
+        headersCount: headers.length,
+        tableStartCol,
       });
       return {
         items: writeItems.map((it) => ({ json: itemPayload(it) || {} })),
         output: {
           spreadsheetId,
           range,
-          updatedRange: res.body?.updates?.updatedRange || null,
+          updatedRange: appendResult.updatedRange,
+          destRange: appendResult.destRange,
           appended: writeItems.length,
           headersWritten,
           columnsAdded,
+          writeMode: "explicit_put_after_last_occupied",
         },
         resolved: { credentialId, valueInputMode, headersWritten },
       };
@@ -2176,10 +2404,12 @@ const runSheets = async (node, context, item, allItems) => {
 
       if (hasHeaderRow) {
         const prepared = await prepareSheetHeaders({ existingValues });
-        headers = prepared.headers;
+        existingValues = prepared.existingValues || existingValues;
+        headers = sanitizeSheetHeaders(
+          Array.isArray(existingValues?.[0]) ? existingValues[0] : prepared.headers
+        );
         headersWritten = prepared.headersWritten;
         columnsAdded = prepared.columnsAdded;
-        existingValues = prepared.existingValues || existingValues;
         dataStartRow = 2;
       } else if (columnMappings.length) {
         headers = columnMappings.map((m) => m.header);
@@ -2250,6 +2480,7 @@ const runSheets = async (node, context, item, allItems) => {
       let cellsUpdated = 0;
       let matchedIncoming = 0;
       const skipReasons = [];
+      const batchMatchKeys = new Set();
 
       const cellEqual = (a, b) =>
         String(a == null ? "" : a).trim() === String(b == null ? "" : b).trim();
@@ -2295,6 +2526,13 @@ const runSheets = async (node, context, item, allItems) => {
           skipReasons.push("ambiguous_match_key");
           continue;
         }
+
+        if (batchMatchKeys.has(matchKey)) {
+          skipped += 1;
+          skipReasons.push("duplicate_match_key_in_batch");
+          continue;
+        }
+        batchMatchKeys.add(matchKey);
 
         if (existingIndexByKey.has(matchKey)) {
           matchedIncoming += 1;
@@ -2381,29 +2619,47 @@ const runSheets = async (node, context, item, allItems) => {
       }
 
       let updatedRange = null;
+      let destRange = null;
       if (toAppend.length && operation === "appendOrUpdateRows") {
         try {
           logSheets("append_started", {
             ...diagBase,
             appended: toAppend.length,
+            writeMode: "explicit_put_after_last_occupied",
           });
-          const res = await googleApiRequest({
+          const tableStartCol = resolveRangeStartColIndex(rangePart);
+          logSheets("append_planned", {
+            ...diagBase,
+            rangePart,
+            tableStartCol,
+            lastOccupiedRowIndex: findLastOccupiedRowIndex(existingValues),
+            rowsToAppend: toAppend.length,
+          });
+          const appendResult = await appendRowsAtTableEnd({
             credentialId,
             workspaceId: context.workspaceId,
-            requiredType: "google_sheets",
-            url: `${sheetsValuesUrl(spreadsheetId, range)}:append?valueInputOption=${encodeURIComponent(valueInputMode)}`,
-            method: "POST",
-            body: { values: toAppend },
+            spreadsheetId,
+            sheet,
+            existingValues,
+            values: toAppend,
+            startColIndex: tableStartCol,
+            expectedStartColIndex: tableStartCol,
+            valueInputMode,
           });
-          updatedRange = res.body?.updates?.updatedRange || null;
+          updatedRange = appendResult.updatedRange;
+          destRange = appendResult.destRange;
           for (const row of toAppend) {
             existingValues.push(row);
-            cellsUpdated += row.filter((c) => String(c == null ? "" : c).trim()).length;
+            cellsUpdated += row.filter((c) =>
+              String(c == null ? "" : c).trim()
+            ).length;
           }
           logSheets("append_completed", {
             ...diagBase,
             appended: toAppend.length,
             updatedRange,
+            destRange,
+            nextRow: appendResult.nextRow,
           });
         } catch (err) {
           failed += toAppend.length;
@@ -2419,6 +2675,8 @@ const runSheets = async (node, context, item, allItems) => {
       const writeSummary = {
         inputCount: writeItems.length,
         mappedCount: effectiveMappings.length,
+        configuredHeaderCount: expectedHeaders.length,
+        existingHeaderCount: headers.length,
         matched: matchedIncoming,
         appended: toAppend.length,
         updated,
@@ -2431,6 +2689,11 @@ const runSheets = async (node, context, item, allItems) => {
         headersWritten,
         columnsAdded,
         overwriteEmptyOnUpdate,
+        updatedRange,
+        destRange,
+        writeMode: toAppend.length
+          ? "explicit_put_after_last_occupied"
+          : "update_only",
         durationMs: Date.now() - startedAt,
       };
       logSheets("write_summary", { ...diagBase, ...writeSummary });
@@ -2571,6 +2834,35 @@ const sanitizeGoogleSheetsNodeData = (data) => {
   return next;
 };
 
+const summarizeHeaderCompatibility = (existingHeaders, configuredHeaders) => {
+  const existing = sanitizeSheetHeaders(existingHeaders);
+  const configured = (configuredHeaders || [])
+    .map((h) => normalizeHeaderName(h))
+    .filter(Boolean);
+  const existingKeys = existing.map((h) => normalizeHeaderKey(h));
+  const configuredKeys = configured.map((h) => normalizeHeaderKey(h));
+  const matched = configured.filter((h) =>
+    existingKeys.includes(normalizeHeaderKey(h))
+  );
+  const missing = configured.filter(
+    (h) => !existingKeys.includes(normalizeHeaderKey(h))
+  );
+  const additional = existing.filter(
+    (h) => h && !configuredKeys.includes(normalizeHeaderKey(h))
+  );
+  const synthetic = existing.filter((h) => isSyntheticHeaderLabel(h));
+  const duplicates = findDuplicateHeaderKeys(existing);
+  return {
+    configuredHeaderCount: configured.length,
+    existingHeaderCount: existing.filter(Boolean).length,
+    matchedHeaders: matched,
+    missingHeaders: missing,
+    additionalUnmappedHeaders: additional,
+    syntheticHeaders: synthetic,
+    duplicateHeaders: duplicates,
+  };
+};
+
 module.exports = {
   executeGoogleNode,
   gscQuery,
@@ -2583,6 +2875,14 @@ module.exports = {
   parseColumnMappings,
   getPathValue,
   columnIndexToLetter,
+  letterToColumnIndex,
+  parseA1Range,
+  resolveRangeStartColIndex,
+  findLastOccupiedRowIndex,
+  sanitizeSheetHeaders,
+  isSyntheticHeaderLabel,
+  appendRowsAtTableEnd,
+  summarizeHeaderCompatibility,
   deriveWriteHeaders,
   classifySheetHeaderState,
   rowLooksLikeHeaders,

@@ -51,19 +51,29 @@ const makeStore = (initial = []) => {
       const rangePart = decodeURIComponent(valuesSeg.split("?")[0] || "");
       const rowMatch =
         rangePart.match(/!A(\d+)/i) || rangePart.match(/^A(\d+)/i);
-      if (values.length > 1) {
-        // Full-range rewrite (header insert)
+      let updatedRange = rangePart.includes("!")
+        ? rangePart
+        : `Sheet1!${rangePart}`;
+      if (values.length > 1 && /!A1:/i.test(rangePart)) {
+        // Full-range rewrite (legacy header insert tests)
         for (let i = 0; i < values.length; i += 1) grid[i] = [...values[i]];
-        grid.length = values.length;
+        grid.length = Math.max(grid.length, values.length);
       } else if (rowMatch) {
         const idx = Number(rowMatch[1]) - 1;
-        grid[idx] = [...(values[0] || [])];
+        for (let r = 0; r < values.length; r += 1) {
+          grid[idx + r] = [...(values[r] || [])];
+        }
       } else if (values[0]) {
         grid[0] = [...values[0]];
       }
-      return { ok: true, status: 200, body: { updatedCells: 1 } };
+      return {
+        ok: true,
+        status: 200,
+        body: { updatedCells: 1, updatedRange },
+      };
     }
     if (method === "POST" && /:append/.test(url)) {
+      // Legacy mock only — production write path uses explicit PUT (M13.2.5).
       for (const r of body?.values || []) grid.push([...r]);
       return {
         ok: true,

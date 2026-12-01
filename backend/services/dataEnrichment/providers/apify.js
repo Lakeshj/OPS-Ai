@@ -83,24 +83,27 @@ const mapProfile = (profile, requestedUrl) => {
     profile.url || profile.linkedinUrl || profile.profileUrl || requestedUrl
   );
   // Identity check: must match requested /in/ URL when provided.
-  if (
-    requestedUrl &&
-    isPersonLinkedIn(requestedUrl) &&
-    profileUrl &&
-    isPersonLinkedIn(profileUrl)
-  ) {
+  if (requestedUrl && isPersonLinkedIn(requestedUrl)) {
     const reqId = requestedUrl.replace(/\/$/, "").toLowerCase();
-    const gotId = profileUrl.replace(/\/$/, "").toLowerCase();
-    if (!gotId.includes(reqId.split("/in/")[1]?.split(/[?#]/)[0] || "___")) {
-      // Soft check via publicIdentifier
-      const pub = asString(profile.publicIdentifier);
-      if (pub && !reqId.includes(pub.toLowerCase())) {
-        return {
-          patch: {},
-          fieldMeta: {},
-          status: "identity_mismatch",
-        };
-      }
+    const wantPub = reqId.split("/in/")[1]?.split(/[?#/]/)[0] || "";
+    const gotId = String(profileUrl || "")
+      .replace(/\/$/, "")
+      .toLowerCase();
+    const pub = asString(profile.publicIdentifier)?.toLowerCase() || "";
+    const urlOk =
+      wantPub &&
+      (gotId.includes(`/in/${wantPub}`) ||
+        gotId.endsWith(`/in/${wantPub}`) ||
+        (pub && pub === wantPub) ||
+        (pub && reqId.includes(pub)));
+    // If the Actor omitted URL/publicIdentifier, keep the requested URL and continue.
+    const hasIdentitySignal = Boolean(gotId || pub);
+    if (wantPub && hasIdentitySignal && !urlOk) {
+      return {
+        patch: {},
+        fieldMeta: {},
+        status: "identity_mismatch",
+      };
     }
   }
 
@@ -122,13 +125,47 @@ const mapProfile = (profile, requestedUrl) => {
     };
   };
 
-  mark("author.name", asString(profile.name || profile.fullName));
-  mark("author.headline", asString(profile.headline || current.title));
-  mark("author.profileUrl", profileUrl);
-  mark("author.company", current.companyName);
-  mark("author.location", normalizeLocation(profile.location));
-  if (current.companyUrl && isCompanyLinkedIn(current.companyUrl)) {
-    mark("company.linkedinUrl", current.companyUrl);
+  const fullName =
+    asString(profile.name || profile.fullName) ||
+    asString(
+      [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim()
+    );
+  mark("author.name", fullName);
+  mark(
+    "author.headline",
+    asString(
+      profile.headline ||
+        profile.occupation ||
+        profile.title ||
+        current.title
+    )
+  );
+  mark("author.profileUrl", profileUrl || asString(requestedUrl));
+  mark(
+    "author.company",
+    current.companyName ||
+      asString(profile.companyName || profile.company)
+  );
+  mark(
+    "author.location",
+    normalizeLocation(
+      profile.location ||
+        profile.geoLocation ||
+        profile.geo ||
+        profile.locationName ||
+        profile.address
+    )
+  );
+  const companyLinkedIn =
+    current.companyUrl ||
+    asString(
+      profile.companyLinkedInUrl ||
+        profile.companyUrl ||
+        profile.company?.linkedinUrl ||
+        profile.company?.url
+    );
+  if (companyLinkedIn && isCompanyLinkedIn(companyLinkedIn)) {
+    mark("company.linkedinUrl", companyLinkedIn);
   }
 
   return { patch, fieldMeta, status: "matched", profile };
