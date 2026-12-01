@@ -1495,6 +1495,21 @@ const deriveWriteHeaders = (writeItems, columnMappings, columnOrder) => {
   return keys;
 };
 
+/** Heuristic: first row looks like column titles, not lead/data content. */
+const rowLooksLikeHeaders = (row) => {
+  const cells = (Array.isArray(row) ? row : [])
+    .map((c) => String(c == null ? "" : c).trim())
+    .filter(Boolean);
+  if (!cells.length) return false;
+  return cells.every(
+    (c) =>
+      c.length <= 80 &&
+      !/^https?:\/\//i.test(c) &&
+      !/\n/.test(c) &&
+      !/looking for|need (an? |a )?(seo|agency)/i.test(c)
+  );
+};
+
 const headerRowMatchesExpected = (row, expectedHeaders) => {
   const cells = (Array.isArray(row) ? row : [])
     .map((c) => normalizeHeaderName(c).toLowerCase())
@@ -1504,9 +1519,7 @@ const headerRowMatchesExpected = (row, expectedHeaders) => {
     .map((h) => normalizeHeaderName(h).toLowerCase())
     .filter(Boolean);
   if (!expected.length) {
-    return cells.every(
-      (c) => c.length <= 80 && !/^https?:\/\//i.test(c)
-    );
+    return rowLooksLikeHeaders(row);
   }
   const expectedSet = new Set(expected);
   return cells.some((c) => expectedSet.has(c));
@@ -1856,10 +1869,84 @@ const runSheets = async (node, context, item, allItems) => {
       hasHeaderRow,
     });
     if (state.kind === "data_without_headers") {
+      // M13.2.4A: Header Row enabled authorizes create on empty sheets and safe-replace
+      // of title-like row 1 only. Ambiguous data-like row 1 must not shift rows.
+      if (!expectedHeaders.length) {
+        const err = new Error(
+          "No column headers could be derived. Configure column mapping, then run again."
+        );
+        err.code = "GOOGLE_SHEETS_HEADERS";
+        throw err;
+      }
+      const firstRow = existingValues[0] || [];
+      if (rowLooksLikeHeaders(firstRow)) {
+        // M13.2.4B: never auto-rename/replace headers when data rows already exist —
+        // that orphans columns and breaks mappings without an explicit migration.
+        const hasDataBelow = existingValues.length > 1;
+        const allowReplace =
+          data.allowHeaderReplace === true || data.forceHeaderReplace === true;
+        if (hasDataBelow && !allowReplace) {
+          const err = new Error(
+            "This sheet already has a header row and existing records, but those headers " +
+              "do not match your configured column mapping. OpsAi will not rename or replace " +
+              "headers while data is present. Align your mappings to the existing headers, " +
+              "or use an empty / test sheet."
+          );
+          err.code = "GOOGLE_SHEETS_HEADERS";
+          err.details = {
+            reason: "mismatched_headers_with_data",
+            rowCount: existingValues.length,
+            expectedHeaders,
+          };
+          throw err;
+        }
+        // Title-only sheet (no data rows) — safe-replace header cells only.
+        headers = await writeHeaderRow({
+          credentialId,
+          workspaceId: context.workspaceId,
+          spreadsheetId,
+          sheet,
+          headers: expectedHeaders,
+          valueInputMode,
+        });
+        headersWritten = true;
+        const nextValues = Array.isArray(existingValues)
+          ? existingValues.map((row, idx) =>
+              idx === 0 ? [...headers] : [...(row || [])]
+            )
+          : [[...headers]];
+        logSheets("headers_replaced", {
+          runId: context.runId || context.currentRunId || null,
+          nodeId: node.id || context.currentNodeId || null,
+          spreadsheetId,
+          sheet,
+          headersCount: headers.length,
+          reason: "mismatched_header_row_title_only",
+        });
+        return {
+          headers,
+          headersWritten,
+          columnsAdded,
+          existingValues: nextValues,
+          headerAction: "replaced",
+        };
+      }
+      // Row 1 looks like data — do NOT silently insert a header row.
+      // Shifting existing rows breaks formulas, named ranges, match positions, and mappings.
+      // Require an explicit empty sheet (auto-create headers) or a recognizable title row.
       const err = new Error(
-        "This sheet already has data but no matching header row. Add a header row that matches the column mapping, or use an empty tab. Existing rows were not changed."
+        "This sheet already has data in row 1, but those cells do not look like column titles " +
+          "and do not match your configured headers. OpsAi will not insert a header row above " +
+          "existing data (that would shift rows and can break formulas, named ranges, and " +
+          "matching). Add a header row manually in Google Sheets, or use an empty sheet with " +
+          "Header Row enabled so titles can be created safely."
       );
       err.code = "GOOGLE_SHEETS_HEADERS";
+      err.details = {
+        reason: "data_without_headers_ambiguous",
+        rowCount: existingValues.length,
+        expectedHeaders,
+      };
       throw err;
     }
     if (state.kind === "empty") {
@@ -1993,14 +2080,66 @@ const runSheets = async (node, context, item, allItems) => {
     });
   }
 
-  if (operation === "appendOrUpdateRows") {
+  /**
+   * Resolve matchColumn against sheet headers or mapping path/header
+   * (canonical path e.g. sourcePostUrl → spreadsheet header "LinkedIn Post URL").
+   */
+  const resolveMatchColumnRef = (rawMatch, headers, mappings) => {
+    const raw = String(rawMatch || "").trim();
+    if (!raw) return null;
+    const byHeader = headers.findIndex(
+      (h) => normalizeHeaderKey(h) === normalizeHeaderKey(raw)
+    );
+    if (byHeader >= 0) {
+      const mapping =
+        mappings.find(
+          (m) =>
+            normalizeHeaderKey(m.header) === normalizeHeaderKey(headers[byHeader])
+        ) || null;
+      return {
+        matchHeader: headers[byHeader],
+        matchIdx: byHeader,
+        matchPath:
+          mapping?.source === "field"
+            ? mapping.path || headers[byHeader]
+            : headers[byHeader],
+        matchMapping: mapping,
+      };
+    }
+    const byPath = mappings.find(
+      (m) =>
+        String(m.path || "").trim() === raw ||
+        normalizeHeaderKey(m.path || "") === normalizeHeaderKey(raw) ||
+        normalizeHeaderKey(m.header) === normalizeHeaderKey(raw)
+    );
+    if (byPath) {
+      const idx = headers.findIndex(
+        (h) => normalizeHeaderKey(h) === normalizeHeaderKey(byPath.header)
+      );
+      if (idx < 0) return null;
+      return {
+        matchHeader: headers[idx],
+        matchIdx: idx,
+        matchPath:
+          byPath.source === "field" ? byPath.path || byPath.header : byPath.header,
+        matchMapping: byPath,
+      };
+    }
+    return null;
+  };
+
+  if (operation === "appendOrUpdateRows" || operation === "updateRows") {
     const matchColumn = String(
       expr(data.matchColumn || data.matchingColumn, context, item) || ""
     ).trim();
     if (!matchColumn) {
-      throw new Error(
-        "matchColumn is required for Append or Update. Choose a matching column from your configured or existing headers."
+      const err = new Error(
+        operation === "updateRows"
+          ? "matchColumn is required for Update Rows. Choose a matching column from your configured or existing headers."
+          : "matchColumn is required for Append or Update. Choose a matching column from your configured or existing headers."
       );
+      err.code = "GOOGLE_SHEETS_MATCH_COLUMN";
+      throw err;
     }
     const startedAt = Date.now();
     const diagBase = {
@@ -2057,30 +2196,28 @@ const runSheets = async (node, context, item, allItems) => {
         headersCount: headers.length,
       });
 
-      const matchIdx = headers.findIndex(
-        (h) => normalizeHeaderKey(h) === normalizeHeaderKey(matchColumn)
+      const matchRef = resolveMatchColumnRef(
+        matchColumn,
+        headers,
+        effectiveMappings
       );
-      if (matchIdx < 0) {
+      if (!matchRef) {
         logSheets("write_failed", {
           ...diagBase,
           code: "GOOGLE_SHEETS_MATCH_COLUMN",
           reason: "match_column_missing",
         });
         throw new Error(
-          `Matching column "${matchColumn}" was not found in the sheet header row. Add the header or choose Append rows.`
+          `Matching column "${matchColumn}" was not found in the sheet header row or column mappings. Map the field or choose a header that exists on the sheet.`
         );
       }
-
-      const matchMapping =
-        effectiveMappings.find(
-          (m) => normalizeHeaderKey(m.header) === normalizeHeaderKey(matchColumn)
-        ) || null;
+      const matchIdx = matchRef.matchIdx;
+      const matchMapping = matchRef.matchMapping;
       const matchPath =
-        matchMapping?.source === "field"
-          ? matchMapping.path || matchColumn
-          : matchMapping?.source === "expression"
-            ? null
-            : matchColumn;
+        matchMapping?.source === "expression"
+          ? null
+          : matchRef.matchPath || matchColumn;
+      const resolvedMatchHeader = matchRef.matchHeader;
 
       const existingIndexByKey = new Map();
       const duplicateMatchKeys = new Set();
@@ -2230,17 +2367,21 @@ const runSheets = async (node, context, item, allItems) => {
             });
             throw err;
           }
-        } else {
+        } else if (operation === "appendOrUpdateRows") {
           toAppend.push(rowValues);
           existingIndexByKey.set(
             matchKey,
             existingValues.length + toAppend.length - 1
           );
+        } else {
+          // updateRows: do not append unmatched records
+          skipped += 1;
+          skipReasons.push("unmatched_no_append");
         }
       }
 
       let updatedRange = null;
-      if (toAppend.length) {
+      if (toAppend.length && operation === "appendOrUpdateRows") {
         try {
           logSheets("append_started", {
             ...diagBase,
@@ -2311,46 +2452,27 @@ const runSheets = async (node, context, item, allItems) => {
           skipped,
           failed,
           cellsUpdated,
-          matchColumn,
+          matchColumn: resolvedMatchHeader || matchColumn,
+          matchColumnConfigured: matchColumn,
           dataStartRow,
           headersWritten,
           columnsAdded,
           overwriteEmptyOnUpdate,
-          writeSummary,
+          writeSummary: {
+            ...writeSummary,
+            matchColumn: resolvedMatchHeader || matchColumn,
+          },
           message,
         },
         resolved: {
           credentialId,
           valueInputMode,
-          matchColumn,
+          matchColumn: resolvedMatchHeader || matchColumn,
           headersWritten,
           writeSummary,
         },
       };
     });
-  }
-
-  if (operation === "updateRows") {
-    const res = await googleApiRequest({
-      credentialId,
-      workspaceId: context.workspaceId,
-      requiredType: "google_sheets",
-      url: `${sheetsValuesUrl(spreadsheetId, range)}?valueInputOption=${encodeURIComponent(valueInputMode)}`,
-      method: "PUT",
-      body: {
-        values: itemsToMatrix(
-          writeItems,
-          false,
-          parseList(data.columnOrder),
-          matrixOpts
-        ),
-      },
-    });
-    return {
-      items: writeItems.map((it) => ({ json: itemPayload(it) || {} })),
-      output: { spreadsheetId, range, updatedCells: res.body?.updatedCells || null },
-      resolved: { credentialId, valueInputMode },
-    };
   }
   if (operation === "clearRange") {
     await googleApiRequest({
@@ -2463,6 +2585,7 @@ module.exports = {
   columnIndexToLetter,
   deriveWriteHeaders,
   classifySheetHeaderState,
+  rowLooksLikeHeaders,
   withSheetWriteLock,
   resolveMappedRow,
   resolveMappedCell,

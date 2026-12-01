@@ -98,8 +98,19 @@ const runActorAndCollect = async (
   }
 
   const runId = runData.id;
-  const startedAt = Date.now();
+  const wallStartedAt = Date.now();
+  const startedAt = wallStartedAt;
+  const timing = {
+    actorStartMs: cached && Date.now() - cached.at < IDEMPOTENCY_TTL_MS ? 0 : null,
+    actorPollMs: 0,
+    datasetFetchMs: 0,
+    pagesFetched: 0,
+    reusedExistingRun: Boolean(
+      cached && Date.now() - cached.at < IDEMPOTENCY_TTL_MS && cached.runId
+    ),
+  };
   let status = String(runData.status || "RUNNING").toUpperCase();
+  const pollStartedAt = Date.now();
 
   while (!TERMINAL.has(status)) {
     if (signal?.aborted) {
@@ -151,6 +162,8 @@ const runActorAndCollect = async (
     // Timed-out runs may still have partial dataset items.
   }
 
+  timing.actorPollMs = Date.now() - pollStartedAt;
+
   const datasetId = runData.defaultDatasetId;
   if (!datasetId) {
     if (status === "SUCCEEDED") {
@@ -160,6 +173,10 @@ const runActorAndCollect = async (
         items: [],
         partial: false,
         empty: true,
+        timing: {
+          ...timing,
+          totalMs: Date.now() - wallStartedAt,
+        },
       };
     }
     throw new AppError(
@@ -169,6 +186,7 @@ const runActorAndCollect = async (
     );
   }
 
+  const datasetStartedAt = Date.now();
   const items = [];
   let offset = 0;
   let total = null;
@@ -178,6 +196,7 @@ const runActorAndCollect = async (
       limit: pageSize,
       signal,
     });
+    timing.pagesFetched += 1;
     const rows = Array.isArray(page.body)
       ? page.body
       : Array.isArray(page.body?.data)
@@ -193,9 +212,31 @@ const runActorAndCollect = async (
     if (maxItems != null && items.length >= maxItems) break;
     if (total != null && offset >= total) break;
   }
+  timing.datasetFetchMs = Date.now() - datasetStartedAt;
 
   const trimmed =
     maxItems != null ? items.slice(0, Math.max(1, Number(maxItems))) : items;
+
+  timing.totalMs = Date.now() - wallStartedAt;
+  try {
+    console.log(
+      JSON.stringify({
+        event: "linkedin_apify_stage_timing",
+        at: new Date().toISOString(),
+        runId,
+        postedLimit: input?.postedLimit || null,
+        maxItems: maxItems ?? null,
+        itemCount: trimmed.length,
+        pagesFetched: timing.pagesFetched,
+        reusedExistingRun: timing.reusedExistingRun,
+        actorPollMs: timing.actorPollMs,
+        datasetFetchMs: timing.datasetFetchMs,
+        totalMs: timing.totalMs,
+      })
+    );
+  } catch {
+    /* ignore */
+  }
 
   return {
     runId,
@@ -205,6 +246,7 @@ const runActorAndCollect = async (
     partial: status !== "SUCCEEDED",
     empty: trimmed.length === 0,
     totalReturned: trimmed.length,
+    timing,
   };
 };
 

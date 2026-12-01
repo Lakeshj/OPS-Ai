@@ -32,6 +32,9 @@ const SAFE = new Set([
   "headersWritten",
   "columnsAdded",
   "updatedRange",
+  "headerAction",
+  "dataRowsPreserved",
+  "matchColumnConfigured",
 ]);
 
 const strip = (value, depth = 0) => {

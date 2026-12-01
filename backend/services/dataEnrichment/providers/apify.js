@@ -13,7 +13,6 @@ const {
 } = require("../durableCache");
 const {
   personLookupAllowed,
-  companyLookupAllowed,
   isPersonLinkedIn,
   isCompanyLinkedIn,
   asString,
@@ -355,24 +354,26 @@ const enrichApify = async ({
       patch[f] == null
   );
   if (stillNeedCompany.length && needsCompany) {
+    // Prefer company LinkedIn discovered from the profile in this same pass.
+    const identityKey =
+      identity.companyLinkedInUrl ||
+      asString(patch["company.linkedinUrl"]) ||
+      identity.domain ||
+      identity.companyWebsite ||
+      "";
     if (!COMPANY_ACTOR.implemented) {
       statuses.push({
         kind: "company",
         status: "gated",
         reason: "company_actor_not_verified",
       });
-    } else if (!companyLookupAllowed(identity) && !identity.companyLinkedInUrl && !identity.domain) {
+    } else if (!identityKey) {
       statuses.push({
         kind: "company",
         status: "unresolved",
         reason: "company_url_or_domain_required",
       });
     } else {
-      const identityKey =
-        identity.companyLinkedInUrl ||
-        identity.domain ||
-        identity.companyWebsite ||
-        "";
       const keyParts = {
         workspaceId,
         provider: "apify",

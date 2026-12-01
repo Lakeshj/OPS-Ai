@@ -61,11 +61,27 @@ const makeSheetStore = (initial = []) => {
       return { ok: true, status: 200, body: { values: grid.map((r) => [...r]) } };
     }
     if (method === "PUT") {
-      const row = (body?.values && body.values[0]) || [];
+      const values = Array.isArray(body?.values) ? body.values : [];
+      // Multi-row PUT (header insert above existing data).
+      if (values.length > 1) {
+        for (let i = 0; i < values.length; i += 1) {
+          grid[i] = [...(values[i] || [])];
+        }
+        grid.length = values.length;
+        return {
+          ok: true,
+          status: 200,
+          body: { updatedCells: values.reduce((n, r) => n + (r?.length || 0), 0) },
+        };
+      }
+      const row = values[0] || [];
       if (/A1:/.test(decodeURIComponent(u)) || /A1%3A/.test(u) || /A1:/.test(u)) {
         grid[0] = [...row];
       } else {
-        const m = decodeURIComponent(u).match(/A(\d+)/i);
+        const valuesSeg = String(u).split("/values/")[1] || "";
+        const rangePart = decodeURIComponent(valuesSeg.split("?")[0] || "");
+        const m =
+          rangePart.match(/!A(\d+)/i) || rangePart.match(/^A(\d+)/i);
         const idx = m ? Number(m[1]) - 1 : grid.length;
         grid[idx] = [...row];
       }
@@ -283,12 +299,20 @@ const makeSheetStore = (initial = []) => {
     assert.equal(store.calls.length, 0);
   });
 
-  await check("M10316-9 Data without headers is an error, rows preserved", async () => {
+  await check("M10316-9 Data without headers refuses silent insert (M13.2.4A)", async () => {
+    // Row 1 looks like data (URL) — must not shift rows; reject until headers exist.
     const store = makeSheetStore([["https://example.com/post", "some body text"]]);
     await assert.rejects(
       () =>
-        run(store, { operation: "appendRows", columnMappings: mappings }, sampleItems),
-      (err) => err && err.code === "GOOGLE_SHEETS_HEADERS"
+        run(
+          store,
+          { operation: "appendRows", columnMappings: mappings, hasHeaderRow: true },
+          sampleItems
+        ),
+      (err) =>
+        err &&
+        err.code === "GOOGLE_SHEETS_HEADERS" &&
+        /will not insert a header row/i.test(String(err.message || ""))
     );
     assert.equal(store.grid.length, 1);
     assert.equal(store.grid[0][0], "https://example.com/post");

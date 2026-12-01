@@ -140,6 +140,7 @@ const enrichItems = async ({
   remainingChargeUsd = null,
   signal = null,
   onDiag = null,
+  onProgress = null,
 } = {}) => {
   const diag = typeof onDiag === "function" ? onDiag : () => {};
   const capability = providerSupportsOperation(provider, operation);
@@ -268,7 +269,29 @@ const enrichItems = async ({
       failed: 0,
     });
     const prefP = await apifySession.prefetchProfiles(profileUrls);
-    const prefC = await apifySession.prefetchCompanies(companyKeys);
+    // Harvest company LinkedIn URLs newly available from cached profiles so
+    // firmographics can batch before per-item processing (avoids unresolved→no lookup).
+    const { pickCurrentCompany } = require("./providers/apify");
+    const harvestedCompanyKeys = [];
+    for (const url of profileUrls) {
+      try {
+        const profile = await apifySession.getProfile(url);
+        const cur = pickCurrentCompany(profile || {});
+        if (cur?.companyUrl) harvestedCompanyKeys.push(cur.companyUrl);
+      } catch {
+        /* ignore harvest errors */
+      }
+    }
+    const allCompanyKeys = [...companyKeys, ...harvestedCompanyKeys];
+    diag("progress", {
+      stage: "prefetch_companies",
+      processed: 0,
+      remaining: slice.length,
+      enriched: 0,
+      skipped: 0,
+      failed: 0,
+    });
+    const prefC = await apifySession.prefetchCompanies(allCompanyKeys);
     report.providerRequests +=
       Number(prefP.actorRuns || 0) + Number(prefC.actorRuns || 0);
     if (apifySession.stats().estimatedChargeUsd) {
@@ -282,6 +305,7 @@ const enrichItems = async ({
       companyActorRuns: prefC.actorRuns || 0,
       profileUrls: prefP.urlsRequested || 0,
       companyKeys: prefC.urlsRequested || 0,
+      harvestedCompanyKeys: harvestedCompanyKeys.length,
       cacheHits: apifySession.stats().cacheHits || 0,
     });
   }
@@ -328,9 +352,15 @@ const enrichItems = async ({
     missing = [...new Set([...nativeCapable, ...providerCapable])];
     diag("missing_fields", {
       index: i,
+      // Before-enrichment selected/provider-capable missing fields (not post-merge).
       missingFieldCount: missing.length,
+      timing: "before_enrichment",
+      selectedFieldCount: effectiveFields.length,
       personStatus: identity.person?.status,
       companyStatus: identity.company?.status,
+      companyResolvedKey: Boolean(
+        identity.companyLinkedInUrl || identity.domain || identity.companyWebsite
+      ),
     });
     diag("progress", {
       stage: "enriching",
@@ -339,8 +369,31 @@ const enrichItems = async ({
       remaining: Math.max(0, slice.length - i),
       enriched: report.enriched,
       skipped: report.skipped,
+      unmatched: report.unmatched,
       failed: report.failed,
+      inputCount: slice.length,
     });
+    if (typeof onProgress === "function") {
+      try {
+        await onProgress({
+          stage: "enriching",
+          index: i,
+          processed: report.processed,
+          remaining: Math.max(0, slice.length - i),
+          enriched: report.enriched,
+          skipped: report.skipped,
+          unmatched: report.unmatched,
+          failed: report.failed,
+          inputCount: slice.length,
+          percent:
+            slice.length > 0
+              ? Math.round((report.processed / slice.length) * 100)
+              : 0,
+        });
+      } catch {
+        /* non-fatal */
+      }
+    }
 
     const itemStatus = {
       index: i,
@@ -358,11 +411,21 @@ const enrichItems = async ({
       itemStatus.reason = "no_missing_selected_fields";
       const after = completenessScore(base, effectiveFields);
       afterFilled += after.filled;
+      const priorMeta =
+        base._meta && typeof base._meta === "object" ? base._meta : null;
       outItems.push({
         json: {
           ...base,
           enrichmentStatus: itemStatus.status,
           enrichmentDetail: itemStatus,
+          _meta: {
+            ...(priorMeta || {}),
+            provider: "data_enrichment",
+            sourceProvider:
+              priorMeta?.provider && priorMeta.provider !== "data_enrichment"
+                ? priorMeta.provider
+                : priorMeta?.sourceProvider || null,
+          },
         },
         ...(pairedItem != null ? { pairedItem } : {}),
       });
@@ -537,6 +600,18 @@ const enrichItems = async ({
       const afterItem = merged.item;
       afterItem.enrichmentStatus = itemStatus.status;
       afterItem.enrichmentDetail = itemStatus;
+      const priorMeta =
+        afterItem._meta && typeof afterItem._meta === "object"
+          ? afterItem._meta
+          : null;
+      afterItem._meta = {
+        ...(priorMeta || {}),
+        provider: "data_enrichment",
+        sourceProvider:
+          priorMeta?.provider && priorMeta.provider !== "data_enrichment"
+            ? priorMeta.provider
+            : priorMeta?.sourceProvider || null,
+      };
       afterItem._enrichment = {
         ...(afterItem._enrichment || {}),
         provider,
@@ -561,6 +636,8 @@ const enrichItems = async ({
       });
       const after = completenessScore(base, effectiveFields);
       afterFilled += after.filled;
+      const failMeta =
+        base._meta && typeof base._meta === "object" ? base._meta : null;
       outItems.push({
         json: {
           ...base,
@@ -570,6 +647,14 @@ const enrichItems = async ({
             status: "failed",
             code: err.code || "DATA_ENRICHMENT_ITEM_FAILED",
             message: err.message,
+          },
+          _meta: {
+            ...(failMeta || {}),
+            provider: "data_enrichment",
+            sourceProvider:
+              failMeta?.provider && failMeta.provider !== "data_enrichment"
+                ? failMeta.provider
+                : failMeta?.sourceProvider || null,
           },
         },
         ...(pairedItem != null ? { pairedItem } : {}),

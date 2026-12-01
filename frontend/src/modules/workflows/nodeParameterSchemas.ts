@@ -3599,11 +3599,13 @@ export const NODE_PARAMETER_SCHEMAS: Record<WorkflowNodeType, ParamDescriptor[]>
         name: "matchColumn",
         displayName: "Matching column",
         type: "string",
-        placeholder: "Column header name",
+        placeholder: "Column header name (e.g. LinkedIn Post URL)",
         expression: true,
         description:
-          "Header name used to find existing rows for Append or Update. Choose any configured or existing header — nothing is hardcoded.",
-        displayOptions: { show: { operation: ["appendOrUpdateRows"] } },
+          "Spreadsheet header (or mapped path) used to find existing rows. For lead workflows, prefer the header mapped from sourcePostUrl when available.",
+        displayOptions: {
+          show: { operation: ["appendOrUpdateRows", "updateRows"] },
+        },
       },
       {
         name: "columnMappings",

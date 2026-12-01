@@ -34,6 +34,11 @@ import {
   resolveLeadDiscoveryOutputPresentation,
   type LeadDiscoveryReadableBlock,
 } from "./leadDiscoveryOutputPresentation";
+import {
+  isDataEnrichmentOutputItems,
+  resolveDataEnrichmentOutputPresentation,
+  type DataEnrichmentReadableBlock,
+} from "./dataEnrichmentOutputPresentation";
 
 export type OutputPresentationProvider =
   | "instagram"
@@ -41,13 +46,15 @@ export type OutputPresentationProvider =
   | "facebook_page"
   | "linkedin_lead_discovery"
   | "meta_lead_discovery"
-  | "x_lead_discovery";
+  | "x_lead_discovery"
+  | "data_enrichment";
 
 export type OutputReadableBlock =
   | InstagramReadableBlock
   | MetaAdsReadableBlock
   | FacebookPageReadableBlock
   | LinkedInLeadReadableBlock
+  | DataEnrichmentReadableBlock
   | LeadDiscoveryReadableBlock;
 
 type PresentationShape =
@@ -88,6 +95,10 @@ export type ResolvedOutputPresentation =
   | (PresentationBase & {
       provider: "facebook_page";
       blocks: FacebookPageReadableBlock[];
+    })
+  | (PresentationBase & {
+      provider: "data_enrichment";
+      blocks: DataEnrichmentReadableBlock[];
     })
   | (PresentationBase & {
       provider: "linkedin_lead_discovery";
@@ -239,6 +250,27 @@ function buildFacebookPageResolved(
   };
 }
 
+function buildDataEnrichmentResolved(
+  items: Record<string, unknown>[],
+  shape: PresentationShape,
+  original: unknown
+): ResolvedOutputPresentation | null {
+  if (!items.length || !isDataEnrichmentOutputItems(items)) {
+    return null;
+  }
+  const resolved = resolveDataEnrichmentOutputPresentation({ items });
+  if (!resolved?.blocks?.length) return null;
+  return {
+    provider: "data_enrichment",
+    items,
+    workflowItems: toWorkflowItems(items),
+    shape,
+    original,
+    blocks: resolved.blocks,
+    summaryText: resolved.summaryText,
+  };
+}
+
 function buildLinkedInLeadResolved(
   items: Record<string, unknown>[],
   shape: PresentationShape,
@@ -288,6 +320,7 @@ function buildResolved(
   outputEnvelope?: Record<string, unknown> | null
 ): ResolvedOutputPresentation | null {
   return (
+    buildDataEnrichmentResolved(items, shape, original) ||
     buildInstagramResolved(items, shape, original) ||
     buildMetaAdsResolved(items, shape, original, outputEnvelope) ||
     buildFacebookPageResolved(items, shape, original) ||

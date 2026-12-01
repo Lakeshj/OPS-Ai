@@ -37,6 +37,15 @@ export function getLinkedInLeadMeta(
 export function isLinkedInLeadOutputJson(
   json: Record<string, unknown> | null | undefined
 ): boolean {
+  // Enriched payloads keep upstream LinkedIn _meta — do not claim them as discovery output.
+  if (
+    json?.enrichmentStatus != null ||
+    json?._enrichment != null ||
+    String((json?._meta as { provider?: string } | undefined)?.provider || "") ===
+      "data_enrichment"
+  ) {
+    return false;
+  }
   return Boolean(getLinkedInLeadMeta(json));
 }
 

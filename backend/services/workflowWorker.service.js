@@ -106,30 +106,82 @@ const markJobDone = async (jobId) => {
   );
 };
 
-const markJobFailedOrRetry = async (job, errorMessage) => {
-  if (job.attempts >= MAX_ATTEMPTS) {
+/**
+ * Deterministic configuration / validation failures must not burn retries or
+ * re-run billable upstream nodes.
+ */
+const isNonRetryableJobError = (err, message = "") => {
+  const code = String(err?.code || "").toUpperCase();
+  const text = String(message || err?.message || "");
+  if (
+    code.startsWith("GOOGLE_SHEETS_") ||
+    code === "WORKFLOW_PREFLIGHT_FAILED" ||
+    code === "MIGRATION_RUNTIME_BLOCKED" ||
+    code === "DATA_ENRICHMENT_OPERATION_UNSUPPORTED" ||
+    code === "DATA_ENRICHMENT_PROVIDER_UNKNOWN"
+  ) {
+    return true;
+  }
+  if (/matchColumn is required/i.test(text)) return true;
+  if (/will not insert a header row/i.test(text)) return true;
+  if (/Matching Column is required/i.test(text)) return true;
+  if (/WORKFLOW_PREFLIGHT_FAILED/i.test(text)) return true;
+  return false;
+};
+
+const markJobFailedTerminal = async (job, errorMessage) => {
+  await pool.execute(
+    `UPDATE workflow_jobs SET status = 'failed', locked_at = NULL WHERE id = ?`,
+    [job.id]
+  );
+  try {
+    const {
+      markRunFailedAndEnsureDispatch,
+    } = require("./workflowErrorRouting.service");
+    await markRunFailedAndEnsureDispatch(job.run_id, errorMessage);
+  } catch {
     await pool.execute(
-      `UPDATE workflow_jobs SET status = 'failed', locked_at = NULL WHERE id = ?`,
-      [job.id]
+      `UPDATE workflow_runs
+       SET status = 'failed',
+           error = COALESCE(error, ?),
+           finished_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status IN ('queued', 'running', 'waiting')`,
+      [errorMessage, job.run_id]
     );
-    try {
-      const {
-        markRunFailedAndEnsureDispatch,
-      } = require("./workflowErrorRouting.service");
-      await markRunFailedAndEnsureDispatch(job.run_id, errorMessage);
-    } catch {
-      await pool.execute(
-        `UPDATE workflow_runs
-         SET status = 'failed',
-             error = COALESCE(error, ?),
-             finished_at = CURRENT_TIMESTAMP
-         WHERE id = ? AND status IN ('queued', 'running', 'waiting')`,
-        [errorMessage, job.run_id]
-      );
+  }
+};
+
+const markJobFailedOrRetry = async (job, errorMessage, err = null) => {
+  // executeRun finalizes the run as failed before rethrowing. Requeuing that
+  // job only hits the terminal early-return and used to be mis-acked as success.
+  let runStatus = "";
+  try {
+    const [rows] = await pool.execute(
+      `SELECT status FROM workflow_runs WHERE id = ? LIMIT 1`,
+      [job.run_id]
+    );
+    runStatus = String(rows[0]?.status || "");
+  } catch {
+    runStatus = "";
+  }
+  const runAlreadyTerminal = ["failed", "succeeded", "cancelled"].includes(
+    runStatus
+  );
+
+  if (
+    runAlreadyTerminal ||
+    isNonRetryableJobError(err, errorMessage) ||
+    job.attempts >= MAX_ATTEMPTS
+  ) {
+    if (runStatus === "succeeded" || runStatus === "cancelled") {
+      await markJobDone(job.id);
+      return { retried: false, terminal: true, runStatus };
     }
-    return;
+    await markJobFailedTerminal(job, errorMessage);
+    return { retried: false, terminal: true, runStatus: runStatus || "failed" };
   }
 
+  // Run still queued/running/waiting — allow limited crash-style retry.
   await pool.execute(
     `UPDATE workflow_jobs
      SET status = 'queued',
@@ -139,6 +191,7 @@ const markJobFailedOrRetry = async (job, errorMessage) => {
      WHERE id = ?`,
     [job.id]
   );
+  return { retried: true, terminal: false, runStatus };
 };
 
 const processOnce = async (options = {}) => {
@@ -190,12 +243,34 @@ const processOnce = async (options = {}) => {
       console.info(`[workflow-worker] run ${job.run_id} cancelled`);
       return true;
     }
+    // Terminal failed run returned without throw (e.g. reclaim after prior failure).
+    // Never mark the job "done" as success or flip UX to succeeded.
+    if (result?.status === "failed") {
+      await pool.execute(
+        `UPDATE workflow_jobs SET status = 'failed', locked_at = NULL WHERE id = ?`,
+        [job.id]
+      );
+      console.info(
+        `[workflow-worker] run ${job.run_id} already failed — job closed without retry`
+      );
+      return true;
+    }
+    if (result?.status && result.status !== "succeeded" && result.status !== "succeeded_with_errors") {
+      await pool.execute(
+        `UPDATE workflow_jobs SET status = 'failed', locked_at = NULL WHERE id = ?`,
+        [job.id]
+      );
+      console.info(
+        `[workflow-worker] run ${job.run_id} ended with status=${result.status}`
+      );
+      return true;
+    }
     await markJobDone(job.id);
     console.info(`[workflow-worker] run ${job.run_id} succeeded`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[workflow-worker] run ${job.run_id} failed:`, message);
-    await markJobFailedOrRetry(job, message);
+    await markJobFailedOrRetry(job, message, err);
   }
   return true;
 };
@@ -235,8 +310,11 @@ module.exports = {
   processOnce,
   claimNextJob,
   markJobDone,
+  markJobFailedOrRetry,
+  isNonRetryableJobError,
   reclaimStaleLockedJobs,
   reclaimStaleWork,
   JOB_LOCK_LEASE_MS,
   WORKER_ID,
+  MAX_ATTEMPTS,
 };

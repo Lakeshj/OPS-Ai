@@ -42,6 +42,13 @@ const SAFE_KEYS = new Set([
   "companyActorRuns",
   "profileUrls",
   "companyKeys",
+  "harvestedCompanyKeys",
+  "cacheHits",
+  "timing",
+  "selectedFieldCount",
+  "companyResolvedKey",
+  "inputCount",
+  "percent",
 ]);
 
 const stripUnsafe = (value, depth = 0) => {

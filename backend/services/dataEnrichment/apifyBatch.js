@@ -66,6 +66,9 @@ const createApifyLookupSession = ({
     String(profileDepth || "basic").toLowerCase() === "full" ? "full" : "basic";
   const profileInflight = new Map();
   const companyInflight = new Map();
+  /** URLs already attempted in a batch prefetch — do not start another Actor per item. */
+  const profileBatchAttempted = new Set();
+  const companyBatchAttempted = new Set();
   let actorRuns = 0;
   let cacheHits = 0;
   let estimatedChargeUsd = 0;
@@ -159,6 +162,7 @@ const createApifyLookupSession = ({
         signal,
       });
       for (const url of chunk) {
+        profileBatchAttempted.add(url);
         const row = pickProfileRow(collected.items, url);
         if (row) await setCachedDurable(profileKeyParts(url), row, cacheTtlMs);
       }
@@ -225,6 +229,7 @@ const createApifyLookupSession = ({
       const items = collected.items || [];
       for (let i = 0; i < chunk.length; i += 1) {
         const key = chunk[i];
+        companyBatchAttempted.add(key);
         const row =
           items.find((r) => {
             const url = normKey(r?.linkedinUrl || r?.url || "");
@@ -244,6 +249,7 @@ const createApifyLookupSession = ({
   /**
    * Shared get: durable cache first, then single-URL Actor with inflight dedupe.
    * After prefetchProfiles, live path should usually hit cache.
+   * Never start a second Actor for a URL already covered by batch prefetch.
    */
   const getProfile = async (url, { fixtureProfile = null } = {}) => {
     const key = String(url || "").trim();
@@ -256,6 +262,8 @@ const createApifyLookupSession = ({
         await setCachedDurable(profileKeyParts(key), fixtureProfile, cacheTtlMs);
         return fixtureProfile;
       }
+      // Batch already attempted this identity — avoid duplicate paid Actor runs.
+      if (profileBatchAttempted.has(key)) return null;
       if (!allowLive || !credential) return null;
       const per =
         depth === "full"
@@ -303,6 +311,7 @@ const createApifyLookupSession = ({
         await setCachedDurable(companyKeyParts(key), fixtureCompany, cacheTtlMs);
         return fixtureCompany;
       }
+      if (companyBatchAttempted.has(key)) return null;
       if (!allowLive || !credential) return null;
       const charge =
         COMPANY_ACTOR.actorStartUsd + COMPANY_ACTOR.approxPerCompanyUsd;

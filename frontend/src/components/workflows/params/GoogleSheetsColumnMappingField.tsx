@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -113,12 +113,44 @@ export function GoogleSheetsColumnMappingField({
 
   const headers = mappings.map((m) => m.header);
   const duplicates = findDuplicateHeaders(headers);
+  const operation = String(values.operation || "");
+  const needsMatchColumn =
+    operation === "appendOrUpdateRows" || operation === "updateRows";
+  const matchOptions = mappings
+    .map((m) => String(m.header || "").trim())
+    .filter(Boolean);
+  const currentMatch = String(values.matchColumn || "").trim();
 
   const patch = (partial: Partial<WorkflowNodeData>) =>
     onChange({ ...values, ...partial });
 
-  const setMappings = (next: SheetsColumnMapping[]) =>
-    patch({ columnMappings: next });
+  const setMappings = (next: SheetsColumnMapping[]) => {
+    const nextHeaders = new Set(
+      next.map((m) => String(m.header || "").trim()).filter(Boolean)
+    );
+    const nextPatch: Partial<WorkflowNodeData> = { columnMappings: next };
+    if (
+      needsMatchColumn &&
+      currentMatch &&
+      !nextHeaders.has(currentMatch) &&
+      !next.some((m) => String(m.path || "").trim() === currentMatch)
+    ) {
+      nextPatch.matchColumn = "";
+    }
+    patch(nextPatch);
+  };
+
+  // Prefer LinkedIn Post URL / sourcePostUrl mapping as default match column.
+  useEffect(() => {
+    if (!needsMatchColumn || currentMatch || !matchOptions.length) return;
+    const preferred =
+      matchOptions.find((h) => /linkedin post url|source post/i.test(h)) ||
+      mappings.find((m) => String(m.path || "").trim() === "sourcePostUrl")
+        ?.header ||
+      "";
+    if (preferred) patch({ matchColumn: String(preferred).trim() });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsMatchColumn, matchOptions.join("|"), currentMatch]);
 
   const updateRow = (index: number, partial: Partial<SheetsColumnMapping>) => {
     setMappings(
@@ -165,6 +197,41 @@ export function GoogleSheetsColumnMappingField({
 
   return (
     <div className="space-y-3">
+      {needsMatchColumn ? (
+        <div className="space-y-1.5 rounded-md border border-border/60 p-2">
+          <Label className="text-xs">Matching column</Label>
+          <p className="text-[10px] text-muted-foreground">
+            Used to find existing rows. Prefer the header mapped from{" "}
+            <code className="text-[10px]">sourcePostUrl</code> when available.
+          </p>
+          <Select
+            value={currentMatch || undefined}
+            onValueChange={(v) => patch({ matchColumn: v })}
+          >
+            <SelectTrigger className="h-8 text-xs">
+              <SelectValue placeholder="Select a column header…" />
+            </SelectTrigger>
+            <SelectContent>
+              {matchOptions.map((h) => (
+                <SelectItem key={h} value={h} className="text-xs">
+                  {h}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {!matchOptions.length ? (
+            <p className="text-[10px] text-amber-700 dark:text-amber-400">
+              Add column mappings first, then choose a matching column.
+            </p>
+          ) : null}
+          {!currentMatch && matchOptions.length ? (
+            <p className="text-[10px] text-amber-700 dark:text-amber-400">
+              Matching column is required for this operation.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <Label className="text-xs">Columns & mapping</Label>

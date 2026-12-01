@@ -1172,6 +1172,25 @@ const executeRun = async (runId, options = {}) => {
     if (context.portOutputs) delete context.portOutputs[nodeId];
   });
 
+  let lastJobLockTouchMs = 0;
+  const touchJobLock = async () => {
+    const jobId = options.jobId;
+    if (!jobId) return;
+    const nowMs = Date.now();
+    if (nowMs - lastJobLockTouchMs < 60_000) return;
+    lastJobLockTouchMs = nowMs;
+    try {
+      await pool.execute(
+        `UPDATE workflow_jobs
+         SET locked_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND status = 'locked'`,
+        [jobId]
+      );
+    } catch {
+      // Non-fatal — reclaim remains best-effort.
+    }
+  };
+
   try {
     for (;;) {
       // Cancel/resume race: stop before further side effects if cancelled.
@@ -1182,6 +1201,8 @@ const executeRun = async (runId, options = {}) => {
       if (liveRows[0]?.status === "cancelled") {
         return { status: "cancelled" };
       }
+
+      await touchJobLock();
 
       const next = scheduler.next();
       if (!next) break;
@@ -1296,6 +1317,19 @@ const executeRun = async (runId, options = {}) => {
         context.currentRunIndex = executionIndex;
         context.currentInputSources = inputSources;
         context.graph = graph;
+        // Mid-node progress for long providers (enrichment) — polled via run steps.
+        context.reportNodeProgress = async (progress) => {
+          try {
+            await updateStep(stepId, {
+              input_json: JSON.stringify({
+                ...stepInput,
+                progress: progress || null,
+              }),
+            });
+          } catch {
+            /* non-fatal */
+          }
+        };
 
         if (
           nodeType === "merge" &&

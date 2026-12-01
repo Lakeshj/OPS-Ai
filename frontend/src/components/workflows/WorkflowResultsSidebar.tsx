@@ -26,6 +26,7 @@ import { InstagramOutputPreview } from "./InstagramOutputPreview";
 import { MetaAdsOutputPreview } from "./MetaAdsOutputPreview";
 import { FacebookPageOutputPreview } from "./FacebookPageOutputPreview";
 import { LinkedInLeadOutputPreview } from "./LinkedInLeadOutputPreview";
+import { DataEnrichmentOutputPreview } from "./DataEnrichmentOutputPreview";
 import { LeadDiscoveryOutputPreview } from "./LeadDiscoveryOutputPreview";
 import { resolveOutputPresentation } from "@/modules/workflows/outputPresentation";
 import {
@@ -44,14 +45,15 @@ import { prettyJson } from "@/modules/workflows/inspectorViewModel";
 
 /** Clipboard payload for Final/step Copy — LinkedIn leads use plain text. */
 function resolveCopyClipboardValue(value: unknown): string {
+  // Enrichment must win over LinkedIn — enriched items keep upstream _meta.
+  if (shouldCopyDataEnrichmentHumanReadable(value)) {
+    return formatDataEnrichmentHumanReadableCopy(value);
+  }
   if (shouldCopyLinkedInLeadHumanReadable(value)) {
     return formatLinkedInLeadHumanReadableCopy(value);
   }
   if (shouldCopyLeadDiscoveryHumanReadable(value)) {
     return formatLeadDiscoveryHumanReadableCopy(value);
-  }
-  if (shouldCopyDataEnrichmentHumanReadable(value)) {
-    return formatDataEnrichmentHumanReadableCopy(value);
   }
   if (typeof value === "string") return value;
   return JSON.stringify(value, null, 2);
@@ -184,6 +186,7 @@ function StepDetails({
     outputPresentation?.provider === "instagram" ||
     outputPresentation?.provider === "meta_ads" ||
     outputPresentation?.provider === "facebook_page" ||
+    outputPresentation?.provider === "data_enrichment" ||
     outputPresentation?.provider === "linkedin_lead_discovery" ||
     outputPresentation?.provider === "meta_lead_discovery" ||
     outputPresentation?.provider === "x_lead_discovery";
@@ -192,8 +195,34 @@ function StepDetails({
     !showPresentedOutput &&
     looksLikeMarkdownProse(outputSummary);
 
+  const liveProgress =
+    input && typeof input === "object" && (input as { progress?: unknown }).progress
+      ? ((input as { progress?: Record<string, unknown> }).progress as Record<
+          string,
+          unknown
+        >)
+      : null;
+
   return (
     <div className="mt-2 border-t pt-2">
+      {liveProgress && step.status === "running" ? (
+        <div className="mb-2 rounded-md border border-border/60 bg-muted/40 px-2 py-1.5 text-[11px] text-foreground">
+          <div className="font-medium">
+            {String(liveProgress.stage || "processing")}
+            {liveProgress.percent != null ? ` · ${liveProgress.percent}%` : ""}
+          </div>
+          <div className="text-muted-foreground">
+            processed {String(liveProgress.processed ?? 0)}
+            {liveProgress.inputCount != null
+              ? ` / ${String(liveProgress.inputCount)}`
+              : ""}
+            {" · "}remaining {String(liveProgress.remaining ?? "—")}
+            {" · "}enriched {String(liveProgress.enriched ?? 0)}
+            {" · "}skipped {String(liveProgress.skipped ?? 0)}
+            {" · "}failed {String(liveProgress.failed ?? 0)}
+          </div>
+        </div>
+      ) : null}
       <div className="mb-2 flex items-center gap-1">
         <Button
           type="button"
@@ -311,6 +340,12 @@ function StepDetails({
               value={step.output}
               items={outputPresentation.workflowItems}
               showTechnicalHint={false}
+              className="rounded-md border border-border/60 bg-background/50 px-3 py-2"
+            />
+          ) : outputPresentation.provider === "data_enrichment" ? (
+            <DataEnrichmentOutputPreview
+              value={step.output}
+              items={outputPresentation.workflowItems}
               className="rounded-md border border-border/60 bg-background/50 px-3 py-2"
             />
           ) : outputPresentation.provider === "linkedin_lead_discovery" ? (
@@ -527,6 +562,7 @@ export function WorkflowResultsPanel({
                       finalResultText
                     }
                     label={
+                      finalPresentation?.provider === "data_enrichment" ||
                       finalPresentation?.provider ===
                         "linkedin_lead_discovery" ||
                       finalPresentation?.provider === "meta_lead_discovery" ||
@@ -535,6 +571,7 @@ export function WorkflowResultsPanel({
                         : "final result JSON"
                     }
                     buttonLabel={
+                      finalPresentation?.provider === "data_enrichment" ||
                       finalPresentation?.provider ===
                         "linkedin_lead_discovery" ||
                       finalPresentation?.provider === "meta_lead_discovery" ||
@@ -547,6 +584,7 @@ export function WorkflowResultsPanel({
                 {finalPresentation?.provider === "instagram" ||
                 finalPresentation?.provider === "meta_ads" ||
                 finalPresentation?.provider === "facebook_page" ||
+                finalPresentation?.provider === "data_enrichment" ||
                 finalPresentation?.provider === "linkedin_lead_discovery" ||
                 finalPresentation?.provider === "meta_lead_discovery" ||
                 finalPresentation?.provider === "x_lead_discovery" ? (
@@ -570,6 +608,12 @@ export function WorkflowResultsPanel({
                         value={latestRun?.output}
                         items={finalPresentation.workflowItems}
                         showTechnicalHint={false}
+                        className="rounded-md border border-border/60 bg-background/50 px-3 py-2"
+                      />
+                    ) : finalPresentation.provider === "data_enrichment" ? (
+                      <DataEnrichmentOutputPreview
+                        value={latestRun?.output}
+                        items={finalPresentation.workflowItems}
                         className="rounded-md border border-border/60 bg-background/50 px-3 py-2"
                       />
                     ) : finalPresentation.provider === "linkedin_lead_discovery" ? (

@@ -444,6 +444,24 @@ const executeDataEnrichmentNode = async (node, context = {}) => {
     signal: context.signal || context.abortSignal || null,
     onDiag: (event, payload) =>
       logEnrichment(event, { runId, nodeId, provider, ...payload }),
+    onProgress:
+      typeof context.reportNodeProgress === "function"
+        ? async (progress) => {
+            logEnrichment("progress", {
+              runId,
+              nodeId,
+              provider,
+              ...progress,
+            });
+            await context.reportNodeProgress(progress);
+          }
+        : (progress) =>
+            logEnrichment("progress", {
+              runId,
+              nodeId,
+              provider,
+              ...progress,
+            }),
   });
 
   const report = stripSecretKeys(result.report);

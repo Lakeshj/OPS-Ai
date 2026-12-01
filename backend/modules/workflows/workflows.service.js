@@ -663,6 +663,21 @@ const startRun = async (workflowId, input, authUser, idempotencyKey = null) => {
     throw appErr;
   }
 
+  // M13.2.4B — static preflight before enqueue (prevents billable work on known bad config).
+  const {
+    assertWorkflowPreflight,
+  } = require("../../services/workflowPreflight.service");
+  const preflightDefinition = workflow.definition || emptyDefinition();
+  const preflightMode =
+    input && typeof input === "object" && input.preflightMode
+      ? String(input.preflightMode)
+      : "full";
+  assertWorkflowPreflight(preflightDefinition, {
+    mode: preflightMode,
+    targetNodeId: input?.targetNodeId || input?.runToNodeId || null,
+    nodeIds: Array.isArray(input?.nodeIds) ? input.nodeIds : null,
+  });
+
   // A repeated webhook delivery reuses the original run instead of
   // processing the same payload twice.
   if (idempotencyKey) {

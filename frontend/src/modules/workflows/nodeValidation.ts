@@ -57,6 +57,45 @@ function getSemanticNodeIssues(
       }
       break;
     }
+    case "googleSheets": {
+      const operation = String(d.operation || "").trim();
+      if (
+        (operation === "updateRows" || operation === "appendOrUpdateRows") &&
+        !String(d.matchColumn || "").trim()
+      ) {
+        issues.push(
+          operation === "updateRows"
+            ? "Matching Column is required for Update Rows"
+            : "Matching Column is required for Append or Update Rows"
+        );
+      }
+      break;
+    }
+    case "dataEnrichment": {
+      const provider = String(d.dataProvider || d.provider || "").trim();
+      if (!provider) {
+        issues.push("Enrichment provider is required");
+      }
+      if (provider === "apify") {
+        const mode = String(d.apifyConnectionMode || "").trim().toLowerCase();
+        if (mode === "inherit" && !String(d.apifyInheritFromNodeId || "").trim()) {
+          issues.push("Select a Lead Discovery node to inherit the Apify credential from");
+        }
+        if (
+          mode === "independent" &&
+          !String(d.apifyCredentialId || d.credentialId || "").trim()
+        ) {
+          issues.push("Apify credential is required for independent connection mode");
+        }
+      }
+      if (provider === "apollo" && !String(d.apolloCredentialId || "").trim()) {
+        issues.push("Apollo credential is required");
+      }
+      if (provider === "hunter" && !String(d.hunterCredentialId || "").trim()) {
+        issues.push("Hunter credential is required");
+      }
+      break;
+    }
     default:
       break;
   }

@@ -92,11 +92,15 @@ export function NumberParamField({ param, value, onChange }: ScalarFieldProps) {
 }
 
 export function BooleanParamField({ param, value, onChange }: ScalarFieldProps) {
+  const checked =
+    value === undefined || value === null
+      ? Boolean(param.default ?? false)
+      : Boolean(value);
   return (
     <label className="flex items-center gap-2 text-xs">
       <input
         type="checkbox"
-        checked={Boolean(value)}
+        checked={checked}
         onChange={(e) => onChange(e.target.checked)}
       />
       {param.displayName}

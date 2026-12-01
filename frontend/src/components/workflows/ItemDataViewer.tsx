@@ -41,6 +41,7 @@ import { MetaAdsOutputPreview } from "@/components/workflows/MetaAdsOutputPrevie
 import { FacebookPageOutputPreview } from "@/components/workflows/FacebookPageOutputPreview";
 import { LinkedInLeadOutputPreview } from "@/components/workflows/LinkedInLeadOutputPreview";
 import { LeadDiscoveryOutputPreview } from "@/components/workflows/LeadDiscoveryOutputPreview";
+import { DataEnrichmentOutputPreview } from "@/components/workflows/DataEnrichmentOutputPreview";
 import { resolveOutputPresentation } from "@/modules/workflows/outputPresentation";
 import { toast } from "sonner";
 import {
@@ -820,6 +821,8 @@ export function ItemDataViewer({
   const showMetaAdsPreview = selectedPresentation?.provider === "meta_ads";
   const showFacebookPagePreview =
     selectedPresentation?.provider === "facebook_page";
+  const showDataEnrichmentPreview =
+    selectedPresentation?.provider === "data_enrichment";
   const showLinkedInLeadPreview =
     selectedPresentation?.provider === "linkedin_lead_discovery";
   const showLeadDiscoveryPreview =
@@ -829,6 +832,7 @@ export function ItemDataViewer({
     showInstagramPreview ||
     showMetaAdsPreview ||
     showFacebookPagePreview ||
+    showDataEnrichmentPreview ||
     showLinkedInLeadPreview ||
     showLeadDiscoveryPreview
       ? null
@@ -914,6 +918,17 @@ export function ItemDataViewer({
           selectedPresentation &&
           (mode === "table" || mode === "schema") && (
             <FacebookPageOutputPreview
+              items={selectedPresentation.workflowItems}
+              value={
+                viewItems.length === 1 ? viewItems[0]?.json : viewItems
+              }
+            />
+          )}
+
+        {showDataEnrichmentPreview &&
+          selectedPresentation &&
+          (mode === "table" || mode === "schema") && (
+            <DataEnrichmentOutputPreview
               items={selectedPresentation.workflowItems}
               value={
                 viewItems.length === 1 ? viewItems[0]?.json : viewItems
