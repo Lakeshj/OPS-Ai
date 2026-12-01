@@ -42,6 +42,26 @@ const makeStore = (initial = []) => {
         body: { access_token: "t", expires_in: 3600, token_type: "Bearer" },
       };
     }
+    if (method === "GET" && !/\/values\//.test(String(url))) {
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          sheets: [
+            {
+              properties: {
+                sheetId: 0,
+                title: "Sheet1",
+                gridProperties: { rowCount: 10000, columnCount: 100 },
+              },
+            },
+          ],
+        },
+      };
+    }
+    if (method === "POST" && /:batchUpdate/.test(String(url))) {
+      return { ok: true, status: 200, body: { replies: [] } };
+    }
     if (method === "GET") {
       return { ok: true, status: 200, body: { values: grid.map((r) => [...r]) } };
     }

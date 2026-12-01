@@ -651,7 +651,25 @@ const sanitizeGoogleError = (status, body, options = {}) => {
     /insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficient authentication scopes/i.test(
       bodyText
     );
-  const message =
+  const googleReason = (() => {
+    try {
+      const errors = body?.error?.errors;
+      if (Array.isArray(errors) && errors[0]?.reason) return String(errors[0].reason);
+      if (body?.error?.status) return String(body.error.status);
+    } catch {
+      /* ignore */
+    }
+    return null;
+  })();
+  const googleMessage = (() => {
+    try {
+      return String(body?.error?.message || "").trim() || null;
+    } catch {
+      return null;
+    }
+  })();
+
+  let message =
     status === 401
       ? "Google credential expired or was revoked. Reconnect it in Credentials."
       : status === 403
@@ -671,10 +689,52 @@ const sanitizeGoogleError = (status, body, options = {}) => {
               : status >= 500
                 ? "Google API is temporarily unavailable."
                 : "Google API request failed.";
+
+  // Sheets-specific actionable messages (keep GSC/GA4/Ads wording unchanged).
+  if (product === "google_sheets") {
+    const text = `${googleMessage || ""} ${bodyText}`;
+    if (status === 401) {
+      message =
+        "Google Sheets credential expired or was revoked. Reconnect the Google Sheets account.";
+    } else if (status === 403) {
+      if (/protected|protect/i.test(text)) {
+        message =
+          "Google Sheets blocked the write because the destination is protected. Unprotect the range or use a writable tab.";
+      } else if (insufficientScope) {
+        message =
+          "This Google account is missing spreadsheet edit permission. Reconnect Google Sheets with edit access.";
+      } else {
+        message =
+          "Google Sheets denied access. Confirm the credential can edit this spreadsheet and tab.";
+      }
+    } else if (status === 404) {
+      message =
+        "Google Sheets spreadsheet or tab was not found. Check the spreadsheet ID and sheet name.";
+    } else if (status === 400) {
+      if (/exceeds grid limits|grid limits|above the max|beyond the last/i.test(text)) {
+        message =
+          "Google Sheets destination exceeds the sheet’s current grid capacity. OpsAi will expand the grid automatically when possible; if this persists, add rows/columns in Google Sheets and retry.";
+      } else if (/Unable to parse range|invalid.*range|badRequest/i.test(text)) {
+        message =
+          "Google Sheets rejected the A1 range. Check the sheet name, starting column, and destination range.";
+      } else if (/appendDimension|dimension/i.test(text)) {
+        message =
+          "Google Sheets could not expand the sheet grid. Check permissions and spreadsheet limits, then retry.";
+      } else if (googleMessage) {
+        message = `Google Sheets rejected the request: ${googleMessage}`;
+      } else {
+        message =
+          "Google Sheets rejected the request. Check the spreadsheet, tab, range, and write permissions.";
+      }
+    }
+  }
+
   const err = new Error(message);
   err.code = code;
   err.statusCode = status >= 400 && status < 600 ? status : 502;
   err.providerStatus = status;
+  if (googleReason) err.googleReason = googleReason;
+  if (googleMessage) err.googleMessage = googleMessage;
   if (status === 429) err.retryable = true;
   return err;
 };

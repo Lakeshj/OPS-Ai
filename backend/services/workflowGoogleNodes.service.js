@@ -1178,6 +1178,197 @@ const resolveRangeStartColIndex = (rangePart) => {
 };
 
 /**
+ * Resolve sheetId + gridProperties for capacity checks (M13.2.5B).
+ * Never logs cell contents — metadata only.
+ */
+const resolveSheetGridProperties = async ({
+  credentialId,
+  workspaceId,
+  spreadsheetId,
+  sheet,
+}) => {
+  const res = await googleApiRequest({
+    credentialId,
+    workspaceId,
+    requiredType: "google_sheets",
+    url: `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}?fields=sheets.properties(sheetId%2Ctitle%2CgridProperties)`,
+    method: "GET",
+  });
+  const sheets = Array.isArray(res.body?.sheets) ? res.body.sheets : [];
+  const wanted = String(sheet || "")
+    .trim()
+    .toLowerCase();
+  let props = null;
+  if (wanted) {
+    const hit = sheets.find(
+      (s) =>
+        String(s?.properties?.title || "")
+          .trim()
+          .toLowerCase() === wanted
+    );
+    props = hit?.properties || null;
+  }
+  if (!props && sheets.length === 1) {
+    props = sheets[0]?.properties || null;
+  }
+  if (!props && !wanted && sheets.length) {
+    props = sheets[0]?.properties || null;
+  }
+  if (!props) {
+    const err = new Error(
+      "Google Sheets spreadsheet or tab was not found. Check the spreadsheet ID and sheet name."
+    );
+    err.code = "GOOGLE_SHEETS_TAB_NOT_FOUND";
+    throw err;
+  }
+  const grid = props.gridProperties || {};
+  return {
+    sheetId: Number(props.sheetId),
+    title: String(props.title || ""),
+    rowCount: Number(grid.rowCount) || 0,
+    columnCount: Number(grid.columnCount) || 0,
+  };
+};
+
+/**
+ * Expand sheet grid via AppendDimension when an explicit PUT would exceed
+ * current row/column capacity. Never shrinks. Only expands required dims.
+ */
+const ensureSheetGridCapacity = async ({
+  credentialId,
+  workspaceId,
+  spreadsheetId,
+  sheet,
+  requiredRows,
+  requiredCols,
+  diagBase = {},
+  expectedRange = null,
+}) => {
+  const needRows = Math.max(0, Math.ceil(Number(requiredRows) || 0));
+  const needCols = Math.max(0, Math.ceil(Number(requiredCols) || 0));
+  const meta = await resolveSheetGridProperties({
+    credentialId,
+    workspaceId,
+    spreadsheetId,
+    sheet,
+  });
+  logSheets("grid_capacity_checked", {
+    ...diagBase,
+    expectedRange,
+    sheetId: meta.sheetId,
+    rowCount: meta.rowCount,
+    columnCount: meta.columnCount,
+    requiredRows: needRows,
+    requiredCols: needCols,
+  });
+  const addedRows = Math.max(0, needRows - meta.rowCount);
+  const addedCols = Math.max(0, needCols - meta.columnCount);
+  if (!addedRows && !addedCols) {
+    return {
+      expanded: false,
+      ...meta,
+      requiredRows: needRows,
+      requiredCols: needCols,
+      addedRows: 0,
+      addedCols: 0,
+    };
+  }
+  logSheets("grid_expansion_required", {
+    ...diagBase,
+    expectedRange,
+    sheetId: meta.sheetId,
+    rowCount: meta.rowCount,
+    columnCount: meta.columnCount,
+    requiredRows: needRows,
+    requiredCols: needCols,
+    addedRows,
+    addedCols,
+  });
+  logSheets("grid_expansion_started", {
+    ...diagBase,
+    expectedRange,
+    sheetId: meta.sheetId,
+    addedRows,
+    addedCols,
+  });
+  const requests = [];
+  if (addedRows > 0) {
+    requests.push({
+      appendDimension: {
+        sheetId: meta.sheetId,
+        dimension: "ROWS",
+        length: addedRows,
+      },
+    });
+  }
+  if (addedCols > 0) {
+    requests.push({
+      appendDimension: {
+        sheetId: meta.sheetId,
+        dimension: "COLUMNS",
+        length: addedCols,
+      },
+    });
+  }
+  try {
+    await googleApiRequest({
+      credentialId,
+      workspaceId,
+      requiredType: "google_sheets",
+      url: `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}:batchUpdate`,
+      method: "POST",
+      body: { requests },
+    });
+  } catch (err) {
+    logSheets("grid_expansion_failed", {
+      ...diagBase,
+      expectedRange,
+      sheetId: meta.sheetId,
+      rowCount: meta.rowCount,
+      columnCount: meta.columnCount,
+      requiredRows: needRows,
+      requiredCols: needCols,
+      addedRows,
+      addedCols,
+      httpStatus: err.providerStatus || err.statusCode || null,
+      googleReason: err.googleReason || null,
+      googleMessage: err.googleMessage || null,
+      reason: err.message || "grid_expansion_failed",
+      code: err.code || "GOOGLE_SHEETS_GRID_EXPAND_FAILED",
+    });
+    if (
+      err.providerStatus === 400 &&
+      !/expand|grid|capacity|protect|permission/i.test(String(err.message || ""))
+    ) {
+      err.message =
+        "Google Sheets could not expand the sheet grid. Check permissions and spreadsheet limits, then retry.";
+    }
+    throw err;
+  }
+  const next = {
+    expanded: true,
+    sheetId: meta.sheetId,
+    title: meta.title,
+    rowCount: meta.rowCount + addedRows,
+    columnCount: meta.columnCount + addedCols,
+    requiredRows: needRows,
+    requiredCols: needCols,
+    addedRows,
+    addedCols,
+  };
+  logSheets("grid_expansion_completed", {
+    ...diagBase,
+    expectedRange,
+    ...next,
+  });
+  return next;
+};
+
+/**
  * Explicit append after the last occupied row in the intended table columns,
  * starting at startColIndex (usually 0 = column A). Avoids values.append
  * logical-table detection that jumps empty gaps or shifts horizontally.
@@ -1192,6 +1383,7 @@ const appendRowsAtTableEnd = async ({
   startColIndex = 0,
   valueInputMode,
   expectedStartColIndex = 0,
+  diagBase = {},
 }) => {
   const matrix = Array.isArray(values) ? values : [];
   if (!matrix.length) {
@@ -1206,6 +1398,8 @@ const appendRowsAtTableEnd = async ({
   const destRange = sheet
     ? `${sheet}!${startCol}${nextRow}:${endCol}${endRow}`
     : `${startCol}${nextRow}:${endCol}${endRow}`;
+  const requiredRows = endRow;
+  const requiredCols = startColIndex + width;
 
   // Refuse to clobber non-empty cells in the destination window.
   // existingValues are already scoped to the configured fetch range, so column
@@ -1233,18 +1427,47 @@ const appendRowsAtTableEnd = async ({
     }
   }
 
-  const res = await googleApiRequest({
+  const capacity = await ensureSheetGridCapacity({
     credentialId,
     workspaceId,
-    requiredType: "google_sheets",
-    url: `${sheetsValuesUrl(spreadsheetId, destRange)}?valueInputOption=${encodeURIComponent(valueInputMode)}`,
-    method: "PUT",
-    body: {
-      values: matrix.map((row) =>
-        (row || []).map((c) => toSheetCell(c, { valueInputMode }))
-      ),
-    },
+    spreadsheetId,
+    sheet,
+    requiredRows,
+    requiredCols,
+    diagBase,
+    expectedRange: destRange,
   });
+
+  let res;
+  try {
+    res = await googleApiRequest({
+      credentialId,
+      workspaceId,
+      requiredType: "google_sheets",
+      url: `${sheetsValuesUrl(spreadsheetId, destRange)}?valueInputOption=${encodeURIComponent(valueInputMode)}`,
+      method: "PUT",
+      body: {
+        values: matrix.map((row) =>
+          (row || []).map((c) => toSheetCell(c, { valueInputMode }))
+        ),
+      },
+    });
+  } catch (err) {
+    logSheets("write_failed", {
+      ...diagBase,
+      expectedRange: destRange,
+      rowCount: capacity.rowCount,
+      columnCount: capacity.columnCount,
+      requiredRows,
+      requiredCols,
+      httpStatus: err.providerStatus || err.statusCode || null,
+      googleReason: err.googleReason || null,
+      googleMessage: err.googleMessage || null,
+      reason: err.message || "write_failed",
+      code: err.code || "GOOGLE_SHEETS_WRITE_FAILED",
+    });
+    throw err;
+  }
 
   const updatedRange =
     res.body?.updatedRange ||
@@ -1273,6 +1496,7 @@ const appendRowsAtTableEnd = async ({
     appended: matrix.length,
     nextRow,
     destRange,
+    capacity,
     providerBody: {
       updatedCells: res.body?.updatedCells ?? null,
       updatedRows: res.body?.updatedRows ?? null,
@@ -1558,6 +1782,7 @@ const appendMissingHeaders = async ({
   existingHeaders,
   missingHeaders,
   valueInputMode,
+  diagBase = {},
 }) => {
   if (!missingHeaders.length) return existingHeaders;
   const startIdx = existingHeaders.length;
@@ -1569,14 +1794,39 @@ const appendMissingHeaders = async ({
   const cells = missingHeaders.map((h) =>
     toSheetCell(h, { valueInputMode })
   );
-  await googleApiRequest({
+  await ensureSheetGridCapacity({
     credentialId,
     workspaceId,
-    requiredType: "google_sheets",
-    url: `${sheetsValuesUrl(spreadsheetId, headerRange)}?valueInputOption=${encodeURIComponent(valueInputMode)}`,
-    method: "PUT",
-    body: { values: [cells] },
+    spreadsheetId,
+    sheet,
+    requiredRows: 1,
+    requiredCols: startIdx + missingHeaders.length,
+    diagBase,
+    expectedRange: headerRange,
   });
+  try {
+    await googleApiRequest({
+      credentialId,
+      workspaceId,
+      requiredType: "google_sheets",
+      url: `${sheetsValuesUrl(spreadsheetId, headerRange)}?valueInputOption=${encodeURIComponent(valueInputMode)}`,
+      method: "PUT",
+      body: { values: [cells] },
+    });
+  } catch (err) {
+    logSheets("write_failed", {
+      ...diagBase,
+      expectedRange: headerRange,
+      requiredRows: 1,
+      requiredCols: startIdx + missingHeaders.length,
+      httpStatus: err.providerStatus || err.statusCode || null,
+      googleReason: err.googleReason || null,
+      googleMessage: err.googleMessage || null,
+      reason: err.message || "missing_headers_write_failed",
+      code: err.code || "GOOGLE_SHEETS_WRITE_FAILED",
+    });
+    throw err;
+  }
   return [...existingHeaders, ...missingHeaders];
 };
 
@@ -1808,6 +2058,7 @@ const writeHeaderRow = async ({
   sheet,
   headers,
   valueInputMode,
+  diagBase = {},
 }) => {
   const safeHeaders = headers
     .filter((h) => h && !isSyntheticHeaderLabel(h))
@@ -1816,14 +2067,39 @@ const writeHeaderRow = async ({
   const headerRange = sheet
     ? `${sheet}!A1:${endCol}1`
     : `A1:${endCol}1`;
-  await googleApiRequest({
+  await ensureSheetGridCapacity({
     credentialId,
     workspaceId,
-    requiredType: "google_sheets",
-    url: `${sheetsValuesUrl(spreadsheetId, headerRange)}?valueInputOption=${encodeURIComponent(valueInputMode)}`,
-    method: "PUT",
-    body: { values: [safeHeaders] },
+    spreadsheetId,
+    sheet,
+    requiredRows: 1,
+    requiredCols: Math.max(safeHeaders.length, 1),
+    diagBase,
+    expectedRange: headerRange,
   });
+  try {
+    await googleApiRequest({
+      credentialId,
+      workspaceId,
+      requiredType: "google_sheets",
+      url: `${sheetsValuesUrl(spreadsheetId, headerRange)}?valueInputOption=${encodeURIComponent(valueInputMode)}`,
+      method: "PUT",
+      body: { values: [safeHeaders] },
+    });
+  } catch (err) {
+    logSheets("write_failed", {
+      ...diagBase,
+      expectedRange: headerRange,
+      requiredRows: 1,
+      requiredCols: Math.max(safeHeaders.length, 1),
+      httpStatus: err.providerStatus || err.statusCode || null,
+      googleReason: err.googleReason || null,
+      googleMessage: err.googleMessage || null,
+      reason: err.message || "header_write_failed",
+      code: err.code || "GOOGLE_SHEETS_WRITE_FAILED",
+    });
+    throw err;
+  }
   return safeHeaders;
 };
 
@@ -2041,6 +2317,14 @@ const runSheets = async (node, context, item, allItems) => {
     columnMappings,
     data.columnOrder
   );
+  const diagBase = {
+    runId: context.runId || context.currentRunId || null,
+    nodeId: node.id || context.currentNodeId || null,
+    workspaceId: context.workspaceId || null,
+    operation,
+    spreadsheetId,
+    sheet,
+  };
 
   const prepareSheetHeaders = async ({ existingValues }) => {
     let headersWritten = false;
@@ -2094,6 +2378,7 @@ const runSheets = async (node, context, item, allItems) => {
           sheet,
           headers: expectedHeaders,
           valueInputMode,
+          diagBase,
         });
         headersWritten = true;
         const nextValues = Array.isArray(existingValues)
@@ -2102,10 +2387,7 @@ const runSheets = async (node, context, item, allItems) => {
             )
           : [[...headers]];
         logSheets("headers_replaced", {
-          runId: context.runId || context.currentRunId || null,
-          nodeId: node.id || context.currentNodeId || null,
-          spreadsheetId,
-          sheet,
+          ...diagBase,
           headersCount: headers.length,
           reason: "mismatched_header_row_title_only",
         });
@@ -2157,6 +2439,7 @@ const runSheets = async (node, context, item, allItems) => {
         sheet,
         headers: expectedHeaders,
         valueInputMode,
+        diagBase,
       });
       headersWritten = true;
       return {
@@ -2191,6 +2474,7 @@ const runSheets = async (node, context, item, allItems) => {
           existingHeaders: headers,
           missingHeaders: missing,
           valueInputMode,
+          diagBase,
         });
         columnsAdded = missing;
         headersWritten = true;
@@ -2277,12 +2561,10 @@ const runSheets = async (node, context, item, allItems) => {
         startColIndex: tableStartCol,
         expectedStartColIndex: tableStartCol,
         valueInputMode,
+        diagBase,
       });
       logSheets("append_completed", {
-        runId: context.runId || context.currentRunId || null,
-        nodeId: node.id || context.currentNodeId || null,
-        spreadsheetId,
-        sheet,
+        ...diagBase,
         operation: "appendRows",
         appended: appendResult.appended,
         updatedRange: appendResult.updatedRange,
@@ -2290,6 +2572,9 @@ const runSheets = async (node, context, item, allItems) => {
         nextRow: appendResult.nextRow,
         headersCount: headers.length,
         tableStartCol,
+        expanded: appendResult.capacity?.expanded === true,
+        rowCount: appendResult.capacity?.rowCount ?? null,
+        columnCount: appendResult.capacity?.columnCount ?? null,
       });
       return {
         items: writeItems.map((it) => ({ json: itemPayload(it) || {} })),
@@ -2568,9 +2853,8 @@ const runSheets = async (node, context, item, allItems) => {
             continue;
           }
 
-          const endCol = columnIndexToLetter(
-            Math.max(headers.length, existingRow.length, 1) - 1
-          );
+          const writeWidth = Math.max(headers.length, existingRow.length, 1);
+          const endCol = columnIndexToLetter(writeWidth - 1);
           const updateRange = sheet
             ? `${sheet}!A${absoluteRow}:${endCol}${absoluteRow}`
             : `A${absoluteRow}:${endCol}${absoluteRow}`;
@@ -2579,6 +2863,16 @@ const runSheets = async (node, context, item, allItems) => {
               ...diagBase,
               matched: 1,
               cellsUpdated: changedCells,
+            });
+            await ensureSheetGridCapacity({
+              credentialId,
+              workspaceId: context.workspaceId,
+              spreadsheetId,
+              sheet,
+              requiredRows: absoluteRow,
+              requiredCols: writeWidth,
+              diagBase,
+              expectedRange: updateRange,
             });
             await googleApiRequest({
               credentialId,
@@ -2600,6 +2894,12 @@ const runSheets = async (node, context, item, allItems) => {
             failed += 1;
             logSheets("write_failed", {
               ...diagBase,
+              expectedRange: updateRange,
+              requiredRows: absoluteRow,
+              requiredCols: writeWidth,
+              httpStatus: err.providerStatus || err.statusCode || null,
+              googleReason: err.googleReason || null,
+              googleMessage: err.googleMessage || null,
               code: err.code || "GOOGLE_SHEETS_UPDATE_FAILED",
               reason: err.message || "update_failed",
             });
@@ -2645,6 +2945,7 @@ const runSheets = async (node, context, item, allItems) => {
             startColIndex: tableStartCol,
             expectedStartColIndex: tableStartCol,
             valueInputMode,
+            diagBase,
           });
           updatedRange = appendResult.updatedRange;
           destRange = appendResult.destRange;
@@ -2882,6 +3183,8 @@ module.exports = {
   sanitizeSheetHeaders,
   isSyntheticHeaderLabel,
   appendRowsAtTableEnd,
+  resolveSheetGridProperties,
+  ensureSheetGridCapacity,
   summarizeHeaderCompatibility,
   deriveWriteHeaders,
   classifySheetHeaderState,

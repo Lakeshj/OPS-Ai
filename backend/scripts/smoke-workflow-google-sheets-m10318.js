@@ -50,6 +50,23 @@ const makeSheetStore = (initial = []) => {
     if (method === "POST" && /:batchUpdate/.test(u)) {
       return { ok: true, status: 200, body: { replies: [{}] } };
     }
+    if (method === "GET" && !/\/values\//.test(u)) {
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          sheets: [
+            {
+              properties: {
+                sheetId: 0,
+                title: "Sheet1",
+                gridProperties: { rowCount: 10000, columnCount: 100 },
+              },
+            },
+          ],
+        },
+      };
+    }
     if (method === "GET") {
       return { ok: true, status: 200, body: { values: grid.map((r) => [...r]) } };
     }

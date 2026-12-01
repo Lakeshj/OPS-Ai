@@ -169,6 +169,26 @@ const fixturePath = path.join(
         transport: async (url, opts) => {
           const method = String(opts?.method || "GET").toUpperCase();
           calls.push({ url: String(url), method, body: opts?.body });
+          if (method === "GET" && !/\/values\//.test(String(url))) {
+            return {
+              ok: true,
+              status: 200,
+              body: {
+                sheets: [
+                  {
+                    properties: {
+                      sheetId: 0,
+                      title: "Leads",
+                      gridProperties: { rowCount: 10000, columnCount: 100 },
+                    },
+                  },
+                ],
+              },
+            };
+          }
+          if (method === "POST" && /:batchUpdate/.test(String(url))) {
+            return { ok: true, status: 200, body: { replies: [] } };
+          }
           if (method === "GET") {
             return {
               ok: true,
@@ -191,11 +211,27 @@ const fixturePath = path.join(
               },
             };
           }
+          if (method === "PUT") {
+            const valuesSeg = String(url).split("/values/")[1] || "";
+            const rangePart = decodeURIComponent(valuesSeg.split("?")[0] || "");
+            const updatedRange = rangePart.includes("!")
+              ? rangePart
+              : `Leads!${rangePart}`;
+            return {
+              ok: true,
+              status: 200,
+              body: {
+                updates: { updatedRange },
+                updatedCells: 3,
+                updatedRange,
+              },
+            };
+          }
           return {
             ok: true,
             status: 200,
             body: {
-              updates: { updatedRange: "Sheet1!A3:C3" },
+              updates: { updatedRange: "Leads!A3:D3" },
               updatedCells: 3,
             },
           };
@@ -254,12 +290,20 @@ const fixturePath = path.join(
         );
         assert.equal(out.output.updated, 1);
         assert.equal(out.output.appended, 1);
-        const put = calls.find((c) => c.method === "PUT");
-        const append = calls.find(
-          (c) => c.method === "POST" && /:append/.test(c.url)
+        const puts = calls.filter((c) => c.method === "PUT");
+        assert.ok(puts.length >= 2, "update + append both use explicit PUT");
+        assert.ok(
+          puts.some((c) => /A2:/.test(decodeURIComponent(c.url))),
+          "existing row updated via PUT"
         );
-        assert.ok(put, "existing row updated via PUT");
-        assert.ok(append, "new row appended");
+        assert.ok(
+          puts.some((c) => /A3:/.test(decodeURIComponent(c.url))),
+          "new row appended via explicit PUT after last occupied"
+        );
+        assert.ok(
+          !calls.some((c) => c.method === "POST" && /:append/.test(c.url)),
+          "must not use values.append for table writes"
+        );
         const schema = fs.readFileSync(
           path.join(
             __dirname,

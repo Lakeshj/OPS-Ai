@@ -88,6 +88,26 @@ const makeSheetStore = (initial = []) => {
         body: { access_token: "tok", expires_in: 3600, token_type: "Bearer" },
       };
     }
+    if (method === "GET" && !/\/values\//.test(u)) {
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          sheets: [
+            {
+              properties: {
+                sheetId: 0,
+                title: "Sales BD 2026",
+                gridProperties: { rowCount: 10000, columnCount: 100 },
+              },
+            },
+          ],
+        },
+      };
+    }
+    if (method === "POST" && /:batchUpdate/.test(u) && !/:append/.test(u)) {
+      return { ok: true, status: 200, body: { replies: [] } };
+    }
     if (method === "GET") {
       return { ok: true, status: 200, body: { values: grid.map((r) => [...r]) } };
     }

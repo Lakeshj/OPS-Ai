@@ -77,9 +77,13 @@ const mappings = HEADERS_21.slice(0, 20).map((header, i) => {
   return { header, path: paths[i], source: "field" };
 });
 
-const makeStore = (initial = []) => {
+const makeStore = (initial = [], capacity = { rowCount: 10000, columnCount: 100 }) => {
   const grid = initial.map((r) => [...r]);
   const calls = [];
+  let rowCount = Number(capacity.rowCount) || 10000;
+  let columnCount = Number(capacity.columnCount) || 100;
+  const sheetTitle = capacity.title || "Sheet1";
+  const sheetId = capacity.sheetId == null ? 0 : Number(capacity.sheetId);
   const transport = async (url, opts) => {
     const method = String(opts?.method || "GET").toUpperCase();
     let body = opts?.body;
@@ -97,6 +101,36 @@ const makeStore = (initial = []) => {
         status: 200,
         body: { access_token: "t", expires_in: 3600, token_type: "Bearer" },
       };
+    }
+    if (method === "GET" && !/\/values\//.test(String(url))) {
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          sheets: [
+            {
+              properties: {
+                sheetId,
+                title: sheetTitle,
+                gridProperties: { rowCount, columnCount },
+              },
+            },
+          ],
+        },
+      };
+    }
+    if (method === "POST" && /:batchUpdate/.test(String(url))) {
+      for (const req of body?.requests || []) {
+        const ad = req?.appendDimension;
+        if (!ad) continue;
+        if (String(ad.dimension).toUpperCase() === "ROWS") {
+          rowCount += Number(ad.length) || 0;
+        }
+        if (String(ad.dimension).toUpperCase() === "COLUMNS") {
+          columnCount += Number(ad.length) || 0;
+        }
+      }
+      return { ok: true, status: 200, body: { replies: [] } };
     }
     if (method === "GET") {
       return { ok: true, status: 200, body: { values: grid.map((r) => [...r]) } };
