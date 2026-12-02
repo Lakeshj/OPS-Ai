@@ -15,6 +15,12 @@ const {
 } = require("./ga4Catalog");
 const { sortGscPerformanceRows } = require("./gscPerformanceSort");
 const { logSheets } = require("./googleSheetsDiagnostics");
+const {
+  normalizeValueFormat,
+  normalizeDatePattern,
+  formatMappedValue,
+  patternToSheetsNumberFormat,
+} = require("./sheetsValueFormat");
 
 const GSC_ROW_MAX = 5000;
 const GSC_RETURN_ALL_MAX = 10000;
@@ -1384,6 +1390,7 @@ const appendRowsAtTableEnd = async ({
   valueInputMode,
   expectedStartColIndex = 0,
   diagBase = {},
+  numberFormats = [],
 }) => {
   const matrix = Array.isArray(values) ? values : [];
   if (!matrix.length) {
@@ -1489,6 +1496,30 @@ const appendRowsAtTableEnd = async ({
       updatedRange,
     };
     throw err;
+  }
+
+  if (Array.isArray(numberFormats) && numberFormats.length) {
+    try {
+      await applySheetNumberFormats({
+        credentialId,
+        workspaceId,
+        spreadsheetId,
+        sheet,
+        startRow: nextRow,
+        endRow,
+        formats: numberFormats,
+        diagBase,
+      });
+    } catch (err) {
+      // Values already written — do not fail the append for format-only errors.
+      logSheets("write_failed", {
+        ...diagBase,
+        expectedRange: destRange,
+        reason: err.message || "number_format_failed",
+        code: err.code || "GOOGLE_SHEETS_NUMBER_FORMAT",
+        httpStatus: err.providerStatus || err.statusCode || null,
+      });
+    }
   }
 
   return {
@@ -1609,12 +1640,23 @@ const parseColumnMappings = (raw) => {
         source = "blank";
       }
     }
+    const valueFormat = normalizeValueFormat(
+      entry.valueFormat || entry.format || "original"
+    );
+    const datePattern = normalizeDatePattern(
+      entry.datePattern || entry.dateFormat || "DD/MM/YYYY"
+    );
+    const timezone = String(entry.timezone || entry.timeZone || "")
+      .trim();
     out.push({
       header,
       source,
       path: source === "field" ? path || String(entry.value || "").trim() : path,
       expression: source === "expression" ? expression || path : expression,
       staticValue: source === "static" ? staticValue ?? "" : staticValue,
+      valueFormat,
+      datePattern,
+      timezone,
     });
   }
   return out;
@@ -1624,7 +1666,10 @@ const parseColumnMappings = (raw) => {
  * Coerce values for Sheets cells: arrays → readable text, omit fabricating,
  * keep long IDs as strings, neutralize formula injection for USER_ENTERED.
  */
-const toSheetCell = (value, { valueInputMode = "USER_ENTERED" } = {}) => {
+const toSheetCell = (
+  value,
+  { valueInputMode = "USER_ENTERED", trustedFormula = false } = {}
+) => {
   if (value == null) return "";
   if (typeof value === "boolean") return value;
   if (typeof value === "number") {
@@ -1646,9 +1691,11 @@ const toSheetCell = (value, { valueInputMode = "USER_ENTERED" } = {}) => {
     return "";
   }
   let text = String(value);
-  // Preserve full text including newlines; neutralize formula-like prefixes.
+  // Preserve full text including newlines; neutralize formula-like prefixes
+  // from external content. Date formatting uses numeric serials, not formulas.
   if (
     valueInputMode === "USER_ENTERED" &&
+    !trustedFormula &&
     /^[=+\-@\t\r]/.test(text)
   ) {
     text = `'${text}`;
@@ -1668,6 +1715,139 @@ const isAbsentFieldValue = (raw) => {
   return false;
 };
 
+const resolveWorkflowTimezone = (context = {}, mapping = {}) => {
+  const explicit = String(mapping?.timezone || "").trim();
+  if (explicit) return explicit;
+  const fromCtx =
+    context?.timezone ||
+    context?.settings?.timezone ||
+    context?.definition?.settings?.timezone ||
+    context?.workflow?.timezone ||
+    "";
+  return String(fromCtx || "UTC").trim() || "UTC";
+};
+
+const applyMappingValueFormat = (
+  raw,
+  mapping,
+  valueInputMode,
+  context = {}
+) => {
+  const valueFormat = normalizeValueFormat(mapping?.valueFormat || "original");
+  if (valueFormat === "original") {
+    return {
+      value: toSheetCell(raw, { valueInputMode }),
+      present: true,
+    };
+  }
+  // Prefer native Sheets serial + number format (works for USER_ENTERED and RAW).
+  // Formatting is per-mapping only — unrelated lead fields stay untouched.
+  const formatted = formatMappedValue(raw, {
+    valueFormat,
+    datePattern: mapping?.datePattern || "DD/MM/YYYY",
+    timezone: resolveWorkflowTimezone(context, mapping),
+    preferSheetsSerial: true,
+  });
+  if (!formatted.present) {
+    return { value: "", present: false };
+  }
+  if (formatted.sheetsSerial && typeof formatted.value === "number") {
+    return {
+      value: formatted.value,
+      present: true,
+      sheetsNumberFormat: formatted.sheetsNumberFormat,
+      sheetsSerial: true,
+      displayText: formatted.displayText,
+    };
+  }
+  return {
+    value: toSheetCell(formatted.value, { valueInputMode }),
+    present: true,
+    sheetsNumberFormat: formatted.sheetsNumberFormat,
+  };
+};
+
+/** Absolute column → Sheets numberFormat for date-formatted mappings only. */
+const collectDateNumberFormats = (mappings, headers, startColIndex = 0) => {
+  const list = Array.isArray(mappings) ? mappings : [];
+  const cols = Array.isArray(headers) ? headers : [];
+  const out = [];
+  cols.forEach((h, i) => {
+    const key = normalizeHeaderKey(h);
+    const mapping = list.find((m) => normalizeHeaderKey(m.header) === key);
+    if (!mapping) return;
+    const vf = normalizeValueFormat(mapping.valueFormat || "original");
+    if (vf === "original") return;
+    const pattern = patternToSheetsNumberFormat(
+      normalizeDatePattern(mapping.datePattern || "DD/MM/YYYY"),
+      vf === "date_time"
+    );
+    out.push({
+      columnIndex: startColIndex + i,
+      pattern,
+      type: vf === "date_time" ? "DATE_TIME" : "DATE",
+    });
+  });
+  return out;
+};
+
+const applySheetNumberFormats = async ({
+  credentialId,
+  workspaceId,
+  spreadsheetId,
+  sheet,
+  startRow,
+  endRow,
+  formats,
+  diagBase = {},
+}) => {
+  const list = Array.isArray(formats) ? formats.filter(Boolean) : [];
+  if (!list.length || !startRow || !endRow || endRow < startRow) return null;
+  const meta = await resolveSheetGridProperties({
+    credentialId,
+    workspaceId,
+    spreadsheetId,
+    sheet,
+  });
+  const requests = list.map((f) => ({
+    repeatCell: {
+      range: {
+        sheetId: meta.sheetId,
+        startRowIndex: startRow - 1,
+        endRowIndex: endRow,
+        startColumnIndex: f.columnIndex,
+        endColumnIndex: f.columnIndex + 1,
+      },
+      cell: {
+        userEnteredFormat: {
+          numberFormat: {
+            type: f.type || "DATE",
+            pattern: f.pattern,
+          },
+        },
+      },
+      fields: "userEnteredFormat.numberFormat",
+    },
+  }));
+  await googleApiRequest({
+    credentialId,
+    workspaceId,
+    requiredType: "google_sheets",
+    url: `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}:batchUpdate`,
+    method: "POST",
+    body: { requests },
+  });
+  logSheets("number_format_applied", {
+    ...diagBase,
+    startRow,
+    endRow: endRow,
+    columnsAdded: list.length,
+  });
+  return { sheetId: meta.sheetId, formats: list.length };
+};
+
 const resolveMappedCell = (
   payload,
   mapping,
@@ -1684,8 +1864,12 @@ const resolveMappedCell = (
     return { value: "", present: false };
   }
   if (source === "static") {
+    const raw = mapping.staticValue ?? "";
+    if (normalizeValueFormat(mapping?.valueFormat || "original") !== "original") {
+      return applyMappingValueFormat(raw, mapping, valueInputMode, context);
+    }
     return {
-      value: toSheetCell(mapping.staticValue ?? "", { valueInputMode }),
+      value: toSheetCell(raw, { valueInputMode }),
       present: true,
     };
   }
@@ -1694,12 +1878,18 @@ const resolveMappedCell = (
     if (isAbsentFieldValue(raw)) {
       return { value: "", present: false };
     }
+    if (normalizeValueFormat(mapping?.valueFormat || "original") !== "original") {
+      return applyMappingValueFormat(raw, mapping, valueInputMode, context);
+    }
     return { value: toSheetCell(raw, { valueInputMode }), present: true };
   }
   const path = String(mapping.path || "").trim();
   if (!path) return { value: "", present: false };
   const raw = getPathValue(payload, path);
   if (isAbsentFieldValue(raw)) return { value: "", present: false };
+  if (normalizeValueFormat(mapping?.valueFormat || "original") !== "original") {
+    return applyMappingValueFormat(raw, mapping, valueInputMode, context);
+  }
   return { value: toSheetCell(raw, { valueInputMode }), present: true };
 };
 
@@ -2562,6 +2752,11 @@ const runSheets = async (node, context, item, allItems) => {
         expectedStartColIndex: tableStartCol,
         valueInputMode,
         diagBase,
+        numberFormats: collectDateNumberFormats(
+          columnMappings,
+          headers,
+          tableStartCol
+        ),
       });
       logSheets("append_completed", {
         ...diagBase,
@@ -2882,6 +3077,27 @@ const runSheets = async (node, context, item, allItems) => {
               method: "PUT",
               body: { values: [merged] },
             });
+            const updateFormats = collectDateNumberFormats(
+              effectiveMappings,
+              headers,
+              0
+            );
+            if (updateFormats.length) {
+              try {
+                await applySheetNumberFormats({
+                  credentialId,
+                  workspaceId: context.workspaceId,
+                  spreadsheetId,
+                  sheet,
+                  startRow: absoluteRow,
+                  endRow: absoluteRow,
+                  formats: updateFormats,
+                  diagBase,
+                });
+              } catch {
+                /* values already written */
+              }
+            }
             existingValues[sheetRowIndex] = merged;
             updated += 1;
             cellsUpdated += changedCells;
@@ -2946,6 +3162,11 @@ const runSheets = async (node, context, item, allItems) => {
             expectedStartColIndex: tableStartCol,
             valueInputMode,
             diagBase,
+            numberFormats: collectDateNumberFormats(
+              effectiveMappings,
+              headers,
+              tableStartCol
+            ),
           });
           updatedRange = appendResult.updatedRange;
           destRange = appendResult.destRange;
@@ -3197,6 +3418,10 @@ module.exports = {
   findDuplicateHeaderKeys,
   normalizeHeaderKey,
   sanitizeGoogleSheetsNodeData,
+  applyMappingValueFormat,
+  resolveWorkflowTimezone,
+  collectDateNumberFormats,
+  applySheetNumberFormats,
   GSC_ROW_MAX,
   GA4_ROW_MAX,
   GMAIL_LIST_MAX,

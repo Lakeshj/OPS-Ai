@@ -711,6 +711,9 @@ export interface WorkflowNodeData {
     path?: string;
     expression?: string;
     staticValue?: string;
+    valueFormat?: "original" | "date_only" | "date_time" | string;
+    datePattern?: string;
+    timezone?: string;
   }>;
   mappingMode?: "automatic" | "manual" | string;
   autoCreateHeaders?: boolean;

@@ -309,6 +309,16 @@ const enrichItems = async ({
       companyKeys: prefC.urlsRequested || 0,
       harvestedCompanyKeys: harvestedCompanyKeys.length,
       cacheHits: apifySession.stats().cacheHits || 0,
+      profileActorRunId: prefP.lastRun?.actorRunId || null,
+      profileDatasetId: prefP.lastRun?.datasetId || null,
+      profileDatasetItemCount: prefP.lastRun?.itemCount ?? null,
+      profileMatchedCount: prefP.lastRun?.matchedCount ?? null,
+      profileSampleKeys: prefP.lastRun?.sampleKeys || [],
+      companyActorRunId: prefC.lastRun?.actorRunId || null,
+      companyDatasetId: prefC.lastRun?.datasetId || null,
+      companyDatasetItemCount: prefC.lastRun?.itemCount ?? null,
+      companyMatchedCount: prefC.lastRun?.matchedCount ?? null,
+      companySampleKeys: prefC.lastRun?.sampleKeys || [],
     });
   }
 
@@ -762,15 +772,30 @@ const enrichItems = async ({
     remaining: 0,
     enriched: report.enriched,
     skipped: report.skipped,
+    unmatched: report.unmatched,
     failed: report.failed,
+    externalFieldsApplied: report.externalFieldsApplied || 0,
   });
   diag("output_count", {
     outputCount: report.outputCount,
     enriched: report.enriched,
     skipped: report.skipped,
+    unmatched: report.unmatched,
     failed: report.failed,
     notProcessed: report.notProcessed,
     providerRequests: report.providerRequests,
+    externalFieldsApplied: report.externalFieldsApplied || 0,
+  });
+  diag("completed", {
+    outputCount: report.outputCount,
+    enriched: report.enriched,
+    unmatched: report.unmatched,
+    skipped: report.skipped,
+    failed: report.failed,
+    notProcessed: report.notProcessed,
+    providerRequests: report.providerRequests,
+    externalFieldsApplied: report.externalFieldsApplied || 0,
+    fieldsPopulated: report.fieldsPopulated || 0,
   });
 
   return { items: outItems, report };

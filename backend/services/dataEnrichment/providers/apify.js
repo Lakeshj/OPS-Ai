@@ -40,31 +40,85 @@ const normalizeLocation = (loc) => {
 /**
  * Prefer current employment over previous experience entries.
  */
+const companyUrlFromEntry = (entry) => {
+  if (!entry || typeof entry !== "object") return null;
+  const nested =
+    entry.company && typeof entry.company === "object" ? entry.company : null;
+  return asString(
+    entry.companyUrl ||
+      entry.companyLinkedInUrl ||
+      entry.companyLinkedinUrl ||
+      entry.companyURN ||
+      entry.companyUrn ||
+      entry.url ||
+      nested?.linkedinUrl ||
+      nested?.url ||
+      nested?.companyUrl
+  );
+};
+
+const companyNameFromEntry = (entry) => {
+  if (!entry || typeof entry !== "object") return null;
+  if (typeof entry.company === "string") return asString(entry.company);
+  const nested =
+    entry.company && typeof entry.company === "object" ? entry.company : null;
+  return asString(
+    entry.companyName ||
+      entry.organizationName ||
+      entry.orgName ||
+      nested?.name ||
+      entry.name
+  );
+};
+
 const pickCurrentCompany = (profile) => {
   const positions = Array.isArray(profile?.currentPosition)
     ? profile.currentPosition
     : Array.isArray(profile?.currentPositions)
       ? profile.currentPositions
-      : [];
+      : Array.isArray(profile?.positions)
+        ? profile.positions.filter((p) => p && (p.current || p.isCurrent))
+        : [];
   if (positions.length) {
     const cur = positions[0];
     return {
-      companyName: asString(cur.companyName || cur.company || cur.name),
-      companyUrl: asString(cur.companyUrl || cur.companyLinkedInUrl || cur.url),
-      title: asString(cur.title || cur.position),
+      companyName: companyNameFromEntry(cur),
+      companyUrl: companyUrlFromEntry(cur),
+      title: asString(cur.title || cur.position || cur.role),
     };
   }
-  const experience = Array.isArray(profile?.experience) ? profile.experience : [];
+  const experience = Array.isArray(profile?.experience)
+    ? profile.experience
+    : Array.isArray(profile?.experiences)
+      ? profile.experiences
+      : [];
   const current = experience.find(
     (e) => e && (e.current === true || e.isCurrent === true || !e.endDate)
   );
   if (current) {
     return {
-      companyName: asString(
-        current.companyName || current.company || current.organizationName
-      ),
-      companyUrl: asString(current.companyUrl || current.companyLinkedInUrl),
-      title: asString(current.title || current.position),
+      companyName: companyNameFromEntry(current),
+      companyUrl: companyUrlFromEntry(current),
+      title: asString(current.title || current.position || current.role),
+    };
+  }
+  // Top-level company fields (some Actor shapes flatten current employer).
+  const topUrl = asString(
+    profile?.companyLinkedInUrl ||
+      profile?.companyUrl ||
+      profile?.company?.linkedinUrl ||
+      profile?.company?.url
+  );
+  const topName = asString(
+    profile?.companyName ||
+      (typeof profile?.company === "string" ? profile.company : null) ||
+      profile?.company?.name
+  );
+  if (topName || topUrl) {
+    return {
+      companyName: topName,
+      companyUrl: topUrl,
+      title: asString(profile?.title || profile?.occupation),
     };
   }
   return { companyName: null, companyUrl: null, title: null };
@@ -84,12 +138,21 @@ const mapProfile = (profile, requestedUrl) => {
   );
   // Identity check: must match requested /in/ URL when provided.
   if (requestedUrl && isPersonLinkedIn(requestedUrl)) {
-    const reqId = requestedUrl.replace(/\/$/, "").toLowerCase();
-    const wantPub = reqId.split("/in/")[1]?.split(/[?#/]/)[0] || "";
-    const gotId = String(profileUrl || "")
-      .replace(/\/$/, "")
-      .toLowerCase();
-    const pub = asString(profile.publicIdentifier)?.toLowerCase() || "";
+    const normalize = (u) =>
+      String(u || "")
+        .trim()
+        .toLowerCase()
+        .replace(/\/$/, "")
+        .replace(/^https?:\/\/(www\.)?/, "https://")
+        .replace(/[?#].*$/, "");
+    const reqId = normalize(requestedUrl);
+    const wantPub = reqId.includes("/in/")
+      ? reqId.split("/in/")[1]?.split(/[?#/]/)[0] || ""
+      : "";
+    const gotId = normalize(profileUrl);
+    const pub =
+      asString(profile.publicIdentifier || profile.vanityName)?.toLowerCase() ||
+      "";
     const urlOk =
       wantPub &&
       (gotId.includes(`/in/${wantPub}`) ||

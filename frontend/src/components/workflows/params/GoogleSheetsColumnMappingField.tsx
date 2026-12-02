@@ -20,8 +20,10 @@ import {
   findDuplicateHeaders,
   mappingsFromHeaders,
   parseBulkHeaders,
+  SHEETS_DATE_PATTERNS,
   type SheetsColumnMapping,
   type SheetsMappingSource,
+  type SheetsValueFormat,
 } from "@/modules/workflows/googleSheetsColumnMapping";
 import {
   extractSampleJson,
@@ -56,12 +58,24 @@ const asMappings = (raw: unknown): SheetsColumnMapping[] => {
                 ? "static"
                 : "blank"
       ) as SheetsMappingSource;
+      const valueFormatRaw = String(r.valueFormat || r.format || "original")
+        .trim()
+        .toLowerCase()
+        .replace(/[-\s]+/g, "_");
+      const valueFormat = (
+        ["original", "date_only", "date_time"].includes(valueFormatRaw)
+          ? valueFormatRaw
+          : "original"
+      ) as SheetsValueFormat;
       return {
         header: String(r.header || ""),
         source,
         path: String(r.path || ""),
         expression: String(r.expression || ""),
         staticValue: r.staticValue == null ? "" : String(r.staticValue),
+        valueFormat,
+        datePattern: String(r.datePattern || r.dateFormat || "DD/MM/YYYY"),
+        timezone: String(r.timezone || r.timeZone || ""),
       };
     });
 };
@@ -460,6 +474,55 @@ export function GoogleSheetsColumnMappingField({
                 >
                   <Trash2 className="h-3 w-3" />
                 </Button>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1 pl-8">
+                <Select
+                  value={String(row.valueFormat || "original")}
+                  onValueChange={(v) =>
+                    updateRow(index, {
+                      valueFormat: v as SheetsValueFormat,
+                    })
+                  }
+                >
+                  <SelectTrigger className="h-7 w-[7.5rem] text-[10px]">
+                    <SelectValue placeholder="Format" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="original">Original value</SelectItem>
+                    <SelectItem value="date_only">Date only</SelectItem>
+                    <SelectItem value="date_time">Date and time</SelectItem>
+                  </SelectContent>
+                </Select>
+                {String(row.valueFormat || "original") !== "original" ? (
+                  <>
+                    <Select
+                      value={String(row.datePattern || "DD/MM/YYYY")}
+                      onValueChange={(v) =>
+                        updateRow(index, { datePattern: v })
+                      }
+                    >
+                      <SelectTrigger className="h-7 w-[8.5rem] text-[10px]">
+                        <SelectValue placeholder="Date format" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SHEETS_DATE_PATTERNS.map((p) => (
+                          <SelectItem key={p} value={p}>
+                            {p}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      className="h-7 w-[9.5rem] text-[10px]"
+                      value={row.timezone || ""}
+                      placeholder="Timezone (workflow)"
+                      title="IANA timezone; blank uses workflow timezone"
+                      onChange={(e) =>
+                        updateRow(index, { timezone: e.target.value })
+                      }
+                    />
+                  </>
+                ) : null}
               </div>
             </div>
           );

@@ -49,6 +49,18 @@ const SAFE_KEYS = new Set([
   "companyResolvedKey",
   "inputCount",
   "percent",
+  "profileActorRunId",
+  "profileDatasetId",
+  "profileDatasetItemCount",
+  "profileMatchedCount",
+  "profileSampleKeys",
+  "companyActorRunId",
+  "companyDatasetId",
+  "companyDatasetItemCount",
+  "companyMatchedCount",
+  "companySampleKeys",
+  "externalFieldsApplied",
+  "fieldsPopulated",
 ]);
 
 const stripUnsafe = (value, depth = 0) => {

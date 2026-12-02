@@ -11,7 +11,19 @@ const { getCachedDurable, setCachedDurable } = require("./durableCache");
 const DEFAULT_PROFILE_CHUNK = 10;
 const DEFAULT_COMPANY_CHUNK = 10;
 
-const normKey = (value) => String(value || "").trim().toLowerCase().replace(/\/$/, "");
+const normKey = (value) =>
+  String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\/$/, "")
+    .replace(/^https?:\/\/(www\.)?/, "https://")
+    .replace(/[?#].*$/, "");
+
+const publicIdFromUrl = (url) => {
+  const key = normKey(url);
+  if (!key.includes("/in/")) return "";
+  return key.split("/in/")[1]?.split(/[?#/]/)[0] || "";
+};
 
 const chunkArray = (arr, size) => {
   const out = [];
@@ -20,17 +32,43 @@ const chunkArray = (arr, size) => {
   return out;
 };
 
+const isProfileLikeRow = (row) =>
+  Boolean(
+    row &&
+      typeof row === "object" &&
+      (row.source === "profile-detail" ||
+        row.headline != null ||
+        row.publicIdentifier ||
+        row.profileId ||
+        row.firstName ||
+        row.lastName ||
+        row.url ||
+        row.linkedinUrl ||
+        row.profileUrl)
+  );
+
+const rowContradictsPublicId = (row, pubWanted) => {
+  if (!pubWanted || !row || typeof row !== "object") return false;
+  const pub = String(row.publicIdentifier || "").toLowerCase();
+  const url = normKey(row.url || row.linkedinUrl || row.profileUrl || "");
+  if (pub && pub !== pubWanted) return true;
+  if (url && url.includes("/in/") && !url.includes(`/in/${pubWanted}`)) {
+    return true;
+  }
+  return false;
+};
+
 const pickProfileRow = (items, requestedUrl) => {
   const list = Array.isArray(items) ? items : [];
   const req = normKey(requestedUrl);
-  const pubWanted = req.includes("/in/")
-    ? req.split("/in/")[1]?.split(/[?#/]/)[0]
-    : "";
+  const pubWanted = publicIdFromUrl(req);
   // Prefer strict identity match — never fall back to an unrelated multi-row result.
   const matched = list.find((r) => {
     if (!r || typeof r !== "object") return false;
-    const url = normKey(r.url || r.linkedinUrl || r.profileUrl || "");
-    const pub = String(r.publicIdentifier || "").toLowerCase();
+    const url = normKey(
+      r.url || r.linkedinUrl || r.profileUrl || r.inputUrl || r.requestedUrl || ""
+    );
+    const pub = String(r.publicIdentifier || r.vanityName || "").toLowerCase();
     if (pubWanted && pub && pub === pubWanted) return true;
     if (
       url &&
@@ -40,11 +78,7 @@ const pickProfileRow = (items, requestedUrl) => {
     ) {
       return true;
     }
-    if (
-      url &&
-      req &&
-      (url === req || url.replace(/\/$/, "") === req.replace(/\/$/, ""))
-    ) {
+    if (url && req && (url === req || publicIdFromUrl(url) === pubWanted)) {
       return true;
     }
     return false;
@@ -55,24 +89,20 @@ const pickProfileRow = (items, requestedUrl) => {
   // requested public identifier.
   if (list.length === 1) {
     const only = list[0];
-    if (!only || typeof only !== "object") return null;
-    const pub = String(only.publicIdentifier || "").toLowerCase();
-    const url = normKey(only.url || only.linkedinUrl || only.profileUrl || "");
-    if (pubWanted && pub && pub !== pubWanted) return null;
-    if (pubWanted && url && !url.includes(`/in/${pubWanted}`)) return null;
-    if (
-      only.source === "profile-detail" ||
-      only.headline != null ||
-      only.publicIdentifier ||
-      only.profileId ||
-      only.firstName ||
-      only.lastName
-    ) {
-      return only;
-    }
+    if (!isProfileLikeRow(only)) return null;
+    if (rowContradictsPublicId(only, pubWanted)) return null;
+    return only;
   }
   return null;
 };
+
+/**
+ * Index-aligned matching is intentionally NOT used in production.
+ * Scrapeforge / company Actors do not guarantee positional correspondence when
+ * rows are missing, errored, or reordered. Kept only for explicit offline tests
+ * that prove shuffled/unrelated rows must not be accepted by index.
+ */
+const pickProfileRowAtIndex = () => null;
 
 const createApifyLookupSession = ({
   credential = null,
@@ -153,10 +183,14 @@ const createApifyLookupSession = ({
         urlsRequested: unique.length,
         urlsNeedingFetch: need.length,
         urlsCached: unique.length - need.length,
+        runsMeta: [],
+        lastRun: null,
       };
     }
 
     let runs = 0;
+    const profileRunsMeta = [];
+    let lastProfileRun = null;
     for (const chunk of chunkArray(need, profileChunkSize)) {
       if (signal?.aborted) break;
       const per =
@@ -185,17 +219,41 @@ const createApifyLookupSession = ({
         fetchImpl,
         signal,
       });
-      for (const url of chunk) {
+      const items = collected.items || [];
+      let matched = 0;
+      for (let i = 0; i < chunk.length; i += 1) {
+        const url = chunk[i];
+        // Always mark after the batch Actor covered this identity so getProfile
+        // cannot start a duplicate paid run (budget-safe). Strict identity only —
+        // never match solely by array index.
         profileBatchAttempted.add(url);
-        const row = pickProfileRow(collected.items, url);
-        if (row) await setCachedDurable(profileKeyParts(url), row, cacheTtlMs);
+        const row = pickProfileRow(items, url);
+        if (row) {
+          matched += 1;
+          await setCachedDurable(profileKeyParts(url), row, cacheTtlMs);
+        }
       }
+      lastProfileRun = {
+        actorRunId: collected.runId || null,
+        datasetId: collected.datasetId || null,
+        status: collected.status || null,
+        itemCount: items.length,
+        requestedCount: chunk.length,
+        matchedCount: matched,
+        sampleKeys:
+          items[0] && typeof items[0] === "object"
+            ? Object.keys(items[0]).slice(0, 20)
+            : [],
+      };
+      profileRunsMeta.push(lastProfileRun);
     }
     return {
       actorRuns: runs,
       urlsRequested: unique.length,
       urlsNeedingFetch: need.length,
       urlsCached: unique.length - need.length,
+      runsMeta: profileRunsMeta,
+      lastRun: lastProfileRun,
     };
   };
 
@@ -222,10 +280,14 @@ const createApifyLookupSession = ({
         urlsRequested: unique.length,
         urlsNeedingFetch: need.length,
         urlsCached: unique.length - need.length,
+        runsMeta: [],
+        lastRun: null,
       };
     }
 
     let runs = 0;
+    const companyRunsMeta = [];
+    let lastCompanyRun = null;
     for (const chunk of chunkArray(need, companyChunkSize)) {
       if (signal?.aborted) break;
       const charge =
@@ -251,22 +313,50 @@ const createApifyLookupSession = ({
         signal,
       });
       const items = collected.items || [];
+      let matched = 0;
       for (let i = 0; i < chunk.length; i += 1) {
         const key = chunk[i];
+        // Always mark — prevent duplicate company Actor charges on miss.
         companyBatchAttempted.add(key);
+        const want = normKey(key);
         const row =
           items.find((r) => {
-            const url = normKey(r?.linkedinUrl || r?.url || "");
-            return url && (url === normKey(key) || url.includes(normKey(key)));
-          }) || items[i] || null;
-        if (row) await setCachedDurable(companyKeyParts(key), row, cacheTtlMs);
+            if (!r || typeof r !== "object") return false;
+            const url = normKey(r.linkedinUrl || r.url || "");
+            if (!url || !want) return false;
+            return (
+              url === want ||
+              url.includes(want) ||
+              want.includes(url) ||
+              publicIdFromUrl(url) === publicIdFromUrl(want)
+            );
+          }) || null;
+        if (row) {
+          matched += 1;
+          await setCachedDurable(companyKeyParts(key), row, cacheTtlMs);
+        }
       }
+      lastCompanyRun = {
+        actorRunId: collected.runId || null,
+        datasetId: collected.datasetId || null,
+        status: collected.status || null,
+        itemCount: items.length,
+        requestedCount: chunk.length,
+        matchedCount: matched,
+        sampleKeys:
+          items[0] && typeof items[0] === "object"
+            ? Object.keys(items[0]).slice(0, 20)
+            : [],
+      };
+      companyRunsMeta.push(lastCompanyRun);
     }
     return {
       actorRuns: runs,
       urlsRequested: unique.length,
       urlsNeedingFetch: need.length,
       urlsCached: unique.length - need.length,
+      runsMeta: companyRunsMeta,
+      lastRun: lastCompanyRun,
     };
   };
 
@@ -384,6 +474,9 @@ module.exports = {
   createApifyLookupSession,
   chunkArray,
   pickProfileRow,
+  pickProfileRowAtIndex,
+  normKey,
+  publicIdFromUrl,
   DEFAULT_PROFILE_CHUNK,
   DEFAULT_COMPANY_CHUNK,
 };

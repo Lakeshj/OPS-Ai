@@ -140,21 +140,23 @@ const runEnrichmentActor = async ({
     );
   }
 
-  const datasetId = runData.defaultDatasetId;
+  const datasetId = runData.defaultDatasetId || null;
   if (!datasetId) {
-    return { runId, status, items: [], empty: true };
+    return { runId, status, datasetId: null, items: [], empty: true };
   }
   const page = await client.listDatasetItems(datasetId, {
     offset: 0,
     limit: Math.max(1, maxItems),
     signal,
   });
-  const items = page.body?.data?.items || page.body?.items || [];
+  const items = page.body?.data?.items || page.body?.items || page.body || [];
+  const list = Array.isArray(items) ? items : [];
   return {
     runId,
     status,
-    items: Array.isArray(items) ? items : [],
-    empty: !items.length,
+    datasetId,
+    items: list,
+    empty: !list.length,
   };
 };
 

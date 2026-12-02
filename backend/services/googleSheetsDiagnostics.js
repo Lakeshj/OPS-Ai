@@ -57,6 +57,8 @@ const SAFE = new Set([
   "providerStatus",
   "expectedRange",
   "absoluteCol",
+  "startRow",
+  "endRow",
 ]);
 
 const strip = (value, depth = 0) => {

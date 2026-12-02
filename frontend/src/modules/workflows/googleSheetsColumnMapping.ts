@@ -5,13 +5,33 @@
 
 export type SheetsMappingSource = "field" | "expression" | "static" | "blank";
 
+export type SheetsValueFormat = "original" | "date_only" | "date_time";
+
+export type SheetsDatePattern =
+  | "DD/MM/YYYY"
+  | "DD-MM-YYYY"
+  | "YYYY-MM-DD"
+  | "DD MMM YYYY";
+
 export type SheetsColumnMapping = {
   header: string;
   source?: SheetsMappingSource;
   path?: string;
   expression?: string;
   staticValue?: string;
+  /** Optional cell value formatting (default: original / unchanged). */
+  valueFormat?: SheetsValueFormat | string;
+  datePattern?: SheetsDatePattern | string;
+  /** IANA timezone; empty = workflow timezone. */
+  timezone?: string;
 };
+
+export const SHEETS_DATE_PATTERNS: SheetsDatePattern[] = [
+  "DD/MM/YYYY",
+  "DD-MM-YYYY",
+  "YYYY-MM-DD",
+  "DD MMM YYYY",
+];
 
 export function normalizeHeaderKey(value: unknown): string {
   return String(value ?? "")
