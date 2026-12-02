@@ -46,12 +46,32 @@ const SELLER_PROMO_RE = [
   /\b(?:case study|success story):\s/i,
   /\b(?:services? we offer|what we offer|our packages?)\b/i,
   // Agency self-promotion / client acquisition (not buyer demand)
-  /\b(?:looking for|seeking|want)\b.{0,40}\b(?:new )?(?:clients?|brands?|customers?)\b.{0,40}\b(?:to (?:work|partner|collaborate)|for our (?:agency|services?))\b/i,
+  /\b(?:looking for|seeking|want)\b.{0,40}\b(?:new )?(?:clients?|brands?|customers?)\b/i,
   /\b(?:taking on|onboarding) new clients\b/i,
   /\b(?:available for|accepting) (?:new )?(?:projects?|clients?|retainers?)\b/i,
   /\b(?:check out|explore) our (?:services?|offerings?|packages?|portfolio)\b/i,
   /\b(?:let'?s connect).{0,60}\b(?:if you need|for your (?:brand|marketing|growth))\b/i,
   /\bgrowth partner for your (?:brand|business)\b/i,
+  // Freelancer / agency selling capacity
+  /\b(?:freelance(?:r)?|open for (?:work|projects?)|for hire)\b.{0,80}\b(?:clients?|projects?|brands?)\b/i,
+  /\b(?:i(?:'| a)m (?:a |an )?(?:freelancer|consultant|marketer))\b.{0,80}\b(?:looking for|seeking|available)\b/i,
+  /\b(?:my (?:agency|services?) (?:can|will)|as an? (?:agency|freelancer) (?:we|i) (?:offer|provide|help))\b/i,
+  /\b(?:drop (?:a |your )?comment|comment (?:below|yes)|like (?:and|&) (?:share|comment)|tag (?:a|someone)|follow for more)\b/i,
+  /\b(?:why (?:choose|businesses choose) (?:us|our))\b/i,
+];
+
+/** Quoted / reshared buyer asks that are not the author's own requirement. */
+const QUOTED_BUYER_RE = [
+  /\b(?:client|prospect|someone|a founder|an? entrepreneur) (?:asked|said|told me|messaged)\b.{0,80}\b(?:looking for|needs?|seeking)\b/i,
+  /\b(?:saw this|sharing this|repost(?:ing)?).{0,40}\b(?:looking for|needs? an? agency)\b/i,
+  /[“"]\s*(?:looking for|need(?:s)?|seeking)\b.{0,80}[”"]/i,
+];
+
+/** Industry commentary / engagement farming without procurement intent. */
+const COMMENTARY_RE = [
+  /\b(?:what(?:'| i)s your (?:take|opinion|thoughts?)|thoughts on|agree\?|hot take)\b/i,
+  /\b(?:in (?:my|our) experience|from my experience|industry trend)\b/i,
+  /\b(?:unpopular opinion|let'?s discuss|curious to (?:know|hear))\b/i,
 ];
 
 const RECRUITMENT_RE = [
@@ -109,12 +129,18 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
   const text = `${content}\n${authorBlob}`.trim();
   const lower = text.toLowerCase();
 
+  const contentOnly = String(content || "");
+  const quoted = countMatches(QUOTED_BUYER_RE, contentOnly);
+  const commentary = countMatches(COMMENTARY_RE, contentOnly);
   const direct = countMatches(DIRECT_BUYER_RE, text);
   const indirect = countMatches(INDIRECT_BUYER_RE, text);
   const partnership = countMatches(PARTNERSHIP_RE, text);
   const seller = countMatches(SELLER_PROMO_RE, text);
   const recruitment = countMatches(RECRUITMENT_RE, text);
-  const informational = countMatches(INFORMATIONAL_RE, text);
+  const informational = countMatches(
+    [...INFORMATIONAL_RE, ...COMMENTARY_RE],
+    text
+  );
   const networking = countMatches(NETWORKING_ONLY_RE, text);
 
   // Soft category overlap via stems appearing in content (not required).
@@ -150,8 +176,17 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
     partnership.n * 14 +
     categoryHits * 6 +
     matchedIntentIds.length * 4;
-  let sellerScore = seller.n * 28 + informational.n * 8 + networking.n * 12;
+  let sellerScore =
+    seller.n * 28 +
+    informational.n * 8 +
+    networking.n * 12 +
+    quoted.n * 30 +
+    commentary.n * 10;
   if (recruitment.n) sellerScore += 40;
+  // Quoted-only posts are not the author's procurement intent.
+  if (quoted.n > 0 && direct.n === 0) {
+    buyerScore = Math.min(buyerScore, 6);
+  }
 
   // Agency author alone is NOT exclusion — only seller language is.
   // Genuine agencies outsourcing / hiring external vendors stay eligible.
@@ -172,9 +207,7 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
 
   // Mixed: strong seller promo without separate buyer ask → exclude.
   const hasStrongBuyer =
-    direct.n > 0 ||
-    genuineOutsource ||
-    (indirect.n >= 2 && partnership.n === 0);
+    (direct.n > 0 || genuineOutsource) && quoted.n === 0;
   const hasAnyBuyer =
     direct.n > 0 ||
     indirect.n > 0 ||
@@ -182,7 +215,9 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
     matchedIntentIds.length > 0 ||
     genuineOutsource;
   const clearSellerPromo =
-    (seller.n >= 2 || (seller.n >= 1 && !hasStrongBuyer)) && !genuineOutsource;
+    (seller.n >= 1 || quoted.n >= 1) &&
+    !hasStrongBuyer &&
+    !genuineOutsource;
   // Job posts often contain "hiring … SEO" — treat as recruitment when HR signals dominate.
   const clearRecruitment =
     recruitment.n > 0 &&
@@ -196,18 +231,25 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
     seller.n === 0 &&
     recruitment.n === 0 &&
     direct.n === 0;
+  const clearCommentary =
+    commentary.n > 0 &&
+    !hasStrongBuyer &&
+    seller.n === 0 &&
+    partnership.n === 0;
 
   let classification = "irrelevant";
   if (clearRecruitment) classification = "recruitment";
-  else if (clearSellerPromo && !hasStrongBuyer) classification = "seller_promo";
-  else if (clearNetworkingOnly) classification = "informational";
-  else if (direct.n > 0 || genuineOutsource) classification = "direct_buyer";
+  else if (clearSellerPromo) classification = "seller_promo";
+  else if (clearCommentary || clearNetworkingOnly) classification = "informational";
+  else if ((direct.n > 0 || genuineOutsource) && quoted.n === 0)
+    classification = "direct_buyer";
   else if (partnership.n > 0 && seller.n === 0) classification = "partnership";
   // Tips/guides with only weak indirect phrasing are not buying opportunities.
   else if (informational.n > 0 && direct.n === 0 && partnership.n === 0)
     classification = "informational";
-  else if (indirect.n > 0) classification = "potential_buyer";
-  else if (hasAnyBuyer && seller.n === 0) classification = "potential_buyer";
+  else if (indirect.n > 0 && seller.n === 0) classification = "potential_buyer";
+  else if (hasAnyBuyer && seller.n === 0 && quoted.n === 0)
+    classification = "potential_buyer";
   else classification = "irrelevant";
 
   // Net score used for relevant-mode sorting (buyer - seller).
@@ -227,6 +269,8 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
       recruitment: recruitment.n,
       informational: informational.n,
       networking: networking.n,
+      quotedBuyer: quoted.n,
+      commentary: commentary.n,
       categoryHits,
       genuineOutsource,
     },
@@ -234,12 +278,31 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
 };
 
 /**
- * Mode thresholds (precision targets are validated via fixtures, not claimed here).
- * recent: accept borderline demand evidence
- * relevant: require clearer buying intent
+ * qualificationMode:
+ * - qualified (default for sortBy=relevant): only clear buyers / partnerships
+ * - candidates (broader / sortBy=recent): may keep potential_buyer as candidates
  */
-const acceptsClassification = (classification, sortMode) => {
-  if (sortMode === "relevant") {
+const normalizeQualificationMode = (qualificationMode, sortMode) => {
+  const raw = String(qualificationMode || "")
+    .trim()
+    .toLowerCase();
+  if (raw === "candidates" || raw === "broader" || raw === "candidate") {
+    return "candidates";
+  }
+  if (raw === "qualified" || raw === "buyers" || raw === "strict") {
+    return "qualified";
+  }
+  // Infer from sort mode when unset.
+  return sortMode === "relevant" ? "qualified" : "candidates";
+};
+
+/**
+ * Mode thresholds (precision targets are validated via fixtures, not claimed here).
+ * recent/candidates: accept borderline demand evidence (still exclude sellers)
+ * relevant/qualified: require clearer buying intent
+ */
+const acceptsClassification = (classification, sortMode, qualificationMode) => {
+  if (qualificationMode === "qualified" || sortMode === "relevant") {
     return (
       classification === "direct_buyer" ||
       classification === "partnership" ||
@@ -247,7 +310,7 @@ const acceptsClassification = (classification, sortMode) => {
       classification === "potential_buyer"
     );
   }
-  // recent — moderately strict
+  // candidates / recent — moderately strict, still no seller/commentary
   return (
     classification === "direct_buyer" ||
     classification === "potential_buyer" ||
@@ -255,8 +318,11 @@ const acceptsClassification = (classification, sortMode) => {
   );
 };
 
-const meetsScoreFloor = (scored, sortMode) => {
-  if (sortMode === "relevant") {
+const meetsScoreFloor = (scored, sortMode, qualificationMode) => {
+  const mode =
+    qualificationMode ||
+    (sortMode === "relevant" ? "qualified" : "candidates");
+  if (mode === "qualified" || sortMode === "relevant") {
     if (scored.classification === "potential_buyer") {
       return scored.buyerScore >= 28 && scored.netScore >= 18;
     }
@@ -265,12 +331,21 @@ const meetsScoreFloor = (scored, sortMode) => {
     }
     return scored.buyerScore >= 30 && scored.netScore >= 20;
   }
-  // recent: allow borderline potential demand
+  // candidates: allow borderline potential demand, but require real buyer signal
   if (scored.classification === "potential_buyer") {
-    return scored.buyerScore >= 4 && scored.netScore >= 4;
+    return scored.buyerScore >= 18 && scored.netScore >= 10;
   }
-  return scored.buyerScore >= 14 && scored.netScore >= 4;
+  if (scored.classification === "partnership") {
+    return scored.buyerScore >= 14 && scored.netScore >= 8;
+  }
+  return scored.buyerScore >= 20 && scored.netScore >= 10;
 };
+
+const isQualifiedLead = (scored) =>
+  scored.classification === "direct_buyer" ||
+  (scored.classification === "partnership" &&
+    scored.buyerScore >= 20 &&
+    scored.netScore >= 14);
 
 const publishedMs = (row) => {
   const raw = row?.publishedAt || row?.postedAt || row?.postedAtISO;
@@ -284,9 +359,16 @@ const publishedMs = (row) => {
  */
 const filterBuyerRelevance = (
   rows,
-  { sortBy = "recent", operation, categoryIds, maxResults } = {}
+  {
+    sortBy = "recent",
+    operation,
+    categoryIds,
+    maxResults,
+    qualificationMode,
+  } = {}
 ) => {
   const sortMode = normalizeSortMode(sortBy);
+  const qMode = normalizeQualificationMode(qualificationMode, sortMode);
   if (!shouldApplyBuyerFilter(operation)) {
     return {
       rows: Array.isArray(rows) ? rows.slice(0, maxResults || rows.length) : [],
@@ -294,6 +376,7 @@ const filterBuyerRelevance = (
         applied: false,
         reason: "buyer_filter_not_applicable",
         sortMode,
+        qualificationMode: qMode,
         rawCount: Array.isArray(rows) ? rows.length : 0,
         acceptedCount: Array.isArray(rows) ? rows.length : 0,
       },
@@ -312,11 +395,16 @@ const filterBuyerRelevance = (
   let directBuyer = 0;
   let potentialBuyer = 0;
   let partnership = 0;
+  let qualifiedCount = 0;
 
   for (const row of raw) {
     const scored = scoreBuyerRelevance(row, { categoryIds });
-    const okClass = acceptsClassification(scored.classification, sortMode);
-    const okScore = meetsScoreFloor(scored, sortMode);
+    const okClass = acceptsClassification(
+      scored.classification,
+      sortMode,
+      qMode
+    );
+    const okScore = meetsScoreFloor(scored, sortMode, qMode);
     if (!okClass || !okScore) {
       if (scored.classification === "seller_promo") excluded.seller_promo += 1;
       else if (scored.classification === "recruitment") excluded.recruitment += 1;
@@ -326,9 +414,16 @@ const filterBuyerRelevance = (
       else excluded.weak_intent += 1;
       continue;
     }
+    // Qualified mode drops non-qualified candidates entirely.
+    const qualified = isQualifiedLead(scored);
+    if (qMode === "qualified" && !qualified) {
+      excluded.weak_intent += 1;
+      continue;
+    }
     if (scored.classification === "direct_buyer") directBuyer += 1;
     else if (scored.classification === "potential_buyer") potentialBuyer += 1;
     else if (scored.classification === "partnership") partnership += 1;
+    if (qualified) qualifiedCount += 1;
 
     accepted.push({
       ...row,
@@ -339,12 +434,15 @@ const filterBuyerRelevance = (
         ])
       ),
       candidateOpportunity: true,
+      qualifiedLead: qualified,
       _relevance: {
         classification: scored.classification,
         buyerScore: scored.buyerScore,
         sellerScore: scored.sellerScore,
         netScore: scored.netScore,
         sortMode,
+        qualificationMode: qMode,
+        qualifiedLead: qualified,
         signals: scored.signals,
       },
     });
@@ -370,9 +468,11 @@ const filterBuyerRelevance = (
     diagnostics: {
       applied: true,
       sortMode,
+      qualificationMode: qMode,
       rawCount: raw.length,
       acceptedBeforeLimit: accepted.length,
       acceptedCount: limited.length,
+      qualifiedLeadCount: Math.min(qualifiedCount, limited.length),
       competitorPromotionsExcluded: excluded.seller_promo,
       recruitmentExcluded: excluded.recruitment,
       informationalExcluded: excluded.informational,
@@ -390,5 +490,7 @@ module.exports = {
   filterBuyerRelevance,
   shouldApplyBuyerFilter,
   normalizeSortMode,
+  normalizeQualificationMode,
+  isQualifiedLead,
   BUYER_OPS,
 };

@@ -1,0 +1,74 @@
+{
+  "requestedCompanies": [
+    "https://www.linkedin.com/company/elysian-digital-services/",
+    "https://www.linkedin.com/company/digital-clicktag/",
+    "https://www.linkedin.com/company/experts-in-outsourcing/",
+    "https://www.linkedin.com/company/sankalp-multispeciality-hospital/"
+  ],
+  "shuffledDataset": [
+    {
+      "linkedinUrl": "https://www.linkedin.com/company/digital-clicktag",
+      "universalName": "digital-clicktag",
+      "companyId": "1002",
+      "name": "Digital Clicktag",
+      "website": "https://digitalclicktag.example",
+      "industry": "Advertising Services",
+      "employeeCount": 12,
+      "foundedOn": { "year": 2018 },
+      "description": "Sanitized Digital Clicktag firmographics."
+    },
+    {
+      "linkedinUrl": "https://www.linkedin.com/company/elysian-digital-services/",
+      "universalName": "elysian-digital-services",
+      "companyId": "1001",
+      "name": "Elysian Digital Services",
+      "website": "https://elysiandigitalservices.example",
+      "industry": "Marketing Services",
+      "employeeCount": 45,
+      "foundedOn": { "year": 2015 },
+      "description": "Sanitized Elysian Digital Services firmographics."
+    },
+    {
+      "linkedinUrl": "https://www.linkedin.com/company/experts-in-outsourcing/about",
+      "universalName": "experts-in-outsourcing",
+      "companyId": "1003",
+      "name": "Experts In Outsourcing",
+      "website": "https://expertsoutsource.example",
+      "industry": "Outsourcing/Offshoring",
+      "employeeCount": 200,
+      "foundedOn": { "year": 2010 },
+      "description": "Sanitized Experts In Outsourcing firmographics."
+    }
+  ],
+  "singleElysianOnly": [
+    {
+      "linkedinUrl": "https://www.linkedin.com/company/elysian-digital-services/",
+      "universalName": "elysian-digital-services",
+      "companyId": "1001",
+      "name": "Elysian Digital Services",
+      "website": "https://elysiandigitalservices.example",
+      "industry": "Marketing Services",
+      "employeeCount": 45,
+      "foundedOn": { "year": 2015 },
+      "description": "Sanitized Elysian Digital Services firmographics."
+    }
+  ],
+  "conflictingRow": {
+    "linkedinUrl": "https://www.linkedin.com/company/elysian-digital-services/",
+    "universalName": "elysian-digital-services",
+    "companyId": "1001",
+    "name": "Elysian Digital Services",
+    "website": "https://elysiandigitalservices.example"
+  },
+  "personalEmployer": {
+    "linkedinUrl": "https://www.linkedin.com/company/sankalp-multispeciality-hospital/",
+    "universalName": "sankalp-multispeciality-hospital",
+    "companyId": "2001",
+    "name": "Sankalp Multispeciality Hospital",
+    "website": "https://sankalphospital.example",
+    "industry": "Hospitals and Health Care",
+    "employeeCount": 120,
+    "foundedOn": { "year": 2008 },
+    "description": "Sanitized hospital firmographics."
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "description": "M13.2.7 sanitized nine-post buyer qualification fixture (2 genuine buyers, 7 exclude).",
+  "posts": [
+    {
+      "label": "include",
+      "postId": "urn:li:activity:ayushh1",
+      "url": "https://www.linkedin.com/posts/ayushh-sinha-sanitized-1",
+      "content": "Looking for a performance marketing agency for healthcare. Need Google Ads + Meta Ads support for our hospital network. Please recommend.",
+      "postedAt": "2026-11-28T10:00:00.000Z",
+      "author": {
+        "name": "Ayushh Sinha",
+        "headline": "Marketing Lead",
+        "url": "https://www.linkedin.com/in/ayushh-sinha-sanitized"
+      },
+      "engagement": { "likes": 4, "comments": 2, "shares": 0 },
+      "source": "post-search"
+    },
+    {
+      "label": "include",
+      "postId": "urn:li:activity:rohit1",
+      "url": "https://www.linkedin.com/posts/rohit-dutta-sanitized-1",
+      "content": "We are seeking a digital marketing agency for the school sector. Requirement: SEO + social media for admissions. Budget approved.",
+      "postedAt": "2026-11-27T09:00:00.000Z",
+      "author": {
+        "name": "Rohit Dutta",
+        "headline": "School Administrator",
+        "url": "https://www.linkedin.com/in/rohit-dutta-sanitized"
+      },
+      "engagement": { "likes": 3, "comments": 1, "shares": 0 },
+      "source": "post-search"
+    },
+    {
+      "label": "exclude",
+      "postId": "urn:li:activity:elysian1",
+      "url": "https://www.linkedin.com/posts/elysian-digital-services-1",
+      "content": "We provide performance marketing services for healthcare brands. Book a free consultation with our agency today.",
+      "postedAt": "2026-11-26T08:00:00.000Z",
+      "author": {
+        "name": "Elysian Digital Services",
+        "headline": "Digital Marketing Agency",
+        "url": "https://www.linkedin.com/company/elysian-digital-services"
+      },
+      "engagement": { "likes": 10, "comments": 1, "shares": 2 },
+      "source": "post-search"
+    },
+    {
+      "label": "exclude",
+      "postId": "urn:li:activity:clicktag1",
+      "url": "https://www.linkedin.com/posts/digital-clicktag-1",
+      "content": "Looking for new clients to work with our agency. Our packages start this month — DM us to get more leads.",
+      "postedAt": "2026-11-25T08:00:00.000Z",
+      "author": {
+        "name": "Digital Clicktag",
+        "headline": "Growth Agency",
+        "url": "https://www.linkedin.com/company/digital-clicktag"
+      },
+      "engagement": { "likes": 8, "comments": 0, "shares": 1 },
+      "source": "post-search"
+    },
+    {
+      "label": "exclude",
+      "postId": "urn:li:activity:priya1",
+      "url": "https://www.linkedin.com/posts/priya-freelancer-sanitized-1",
+      "content": "I'm a freelancer open for work with new clients and brands. Available for SEO retainers — hire me.",
+      "postedAt": "2026-11-24T08:00:00.000Z",
+      "author": {
+        "name": "Priya Freelancer",
+        "headline": "Freelance SEO Consultant",
+        "url": "https://www.linkedin.com/in/priya-freelancer-sanitized"
+      },
+      "engagement": { "likes": 2, "comments": 0, "shares": 0 },
+      "source": "post-search"
+    },
+    {
+      "label": "exclude",
+      "postId": "urn:li:activity:industry1",
+      "url": "https://www.linkedin.com/posts/industry-voice-sanitized-1",
+      "content": "Hot take: what's your opinion on agency vs in-house marketing in 2026? Curious to hear thoughts. Like and comment below.",
+      "postedAt": "2026-11-23T08:00:00.000Z",
+      "author": {
+        "name": "Industry Voice",
+        "headline": "Marketing Commentator",
+        "url": "https://www.linkedin.com/in/industry-voice-sanitized"
+      },
+      "engagement": { "likes": 30, "comments": 12, "shares": 4 },
+      "source": "post-search"
+    },
+    {
+      "label": "exclude",
+      "postId": "urn:li:activity:quote1",
+      "url": "https://www.linkedin.com/posts/quote-sharer-sanitized-1",
+      "content": "A founder told me they are looking for a performance marketing agency. Sharing this for reach — thoughts?",
+      "postedAt": "2026-11-22T08:00:00.000Z",
+      "author": {
+        "name": "Quote Sharer",
+        "headline": "Agency Owner",
+        "url": "https://www.linkedin.com/in/quote-sharer-sanitized"
+      },
+      "engagement": { "likes": 6, "comments": 3, "shares": 1 },
+      "source": "post-search"
+    },
+    {
+      "label": "exclude",
+      "postId": "urn:li:activity:experts1",
+      "url": "https://www.linkedin.com/posts/experts-in-outsourcing-1",
+      "content": "Our agency specializes in outsourcing support. Check out our services and packages. Work with us today.",
+      "postedAt": "2026-11-21T08:00:00.000Z",
+      "author": {
+        "name": "Experts In Outsourcing",
+        "headline": "BPO Services",
+        "url": "https://www.linkedin.com/company/experts-in-outsourcing"
+      },
+      "engagement": { "likes": 5, "comments": 0, "shares": 0 },
+      "source": "post-search"
+    },
+    {
+      "label": "exclude",
+      "postId": "urn:li:activity:hr1",
+      "url": "https://www.linkedin.com/posts/hr-pulse-sanitized-1",
+      "content": "We're hiring a digital marketing manager to join our in-house team. Full-time role — apply now.",
+      "postedAt": "2026-11-20T08:00:00.000Z",
+      "author": {
+        "name": "HR Pulse",
+        "headline": "People Ops",
+        "url": "https://www.linkedin.com/in/hr-pulse-sanitized"
+      },
+      "engagement": { "likes": 7, "comments": 1, "shares": 0 },
+      "source": "post-search"
+    }
+  ]
+}

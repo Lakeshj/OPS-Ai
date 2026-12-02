@@ -414,8 +414,10 @@ const normalizeLeadItem = (raw, context = {}) => {
     engagement: hasEngagement ? engagement : null,
     dataProvider: provider,
     collectedAt,
-    candidateOpportunity: true,
-    qualifiedLead: false,
+    candidateOpportunity:
+      raw.candidateOpportunity === false ? false : true,
+    // Preserve discovery qualification; default false when unset.
+    qualifiedLead: raw.qualifiedLead === true,
     sourceAdapter: asString(raw._sourceAdapter) || null,
     _meta: {
       provider: "linkedin_lead_discovery",

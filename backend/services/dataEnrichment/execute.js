@@ -184,10 +184,14 @@ const enrichItems = async ({
     totalInput: rawItems.length,
     processed: 0,
     enriched: 0,
+    enrichedFull: 0,
+    enrichedPartial: 0,
     skipped: 0,
     unmatched: 0,
     localFieldsApplied: 0,
     externalFieldsApplied: 0,
+    preservedExistingFields: 0,
+    rejectedMismatchedFields: 0,
     review: 0,
     failed: 0,
     notProcessed: 0,
@@ -447,6 +451,8 @@ const enrichItems = async ({
 
     let patch = {};
     let fieldMeta = {};
+    /** @type {Array<{kind?: string, status?: string, reason?: string}>} */
+    let providerStatuses = [];
     try {
       if (
         provider === "opsai_native" ||
@@ -484,6 +490,7 @@ const enrichItems = async ({
           patch = { ...patch, ...apollo.patch };
           fieldMeta = { ...fieldMeta, ...apollo.fieldMeta };
           const statuses = apollo.statuses || [];
+          providerStatuses = statuses;
           if (statuses.some((s) => s.status === "unmatched")) {
             report.unmatched += 1;
             itemStatus.status = "unmatched";
@@ -541,6 +548,7 @@ const enrichItems = async ({
           patch = { ...patch, ...apify.patch };
           fieldMeta = { ...fieldMeta, ...apify.fieldMeta };
           const statuses = apify.statuses || [];
+          providerStatuses = statuses;
           if (statuses.some((s) => s.status === "unmatched")) {
             report.unmatched += 1;
             itemStatus.status = "unmatched";
@@ -571,6 +579,7 @@ const enrichItems = async ({
           patch = { ...patch, ...hunter.patch };
           fieldMeta = { ...fieldMeta, ...hunter.fieldMeta };
           const statuses = hunter.statuses || [];
+          providerStatuses = statuses;
           if (statuses.some((s) => s.status === "unmatched")) {
             report.unmatched += 1;
             itemStatus.status = "unmatched";
@@ -600,7 +609,14 @@ const enrichItems = async ({
         fieldMeta,
       });
       itemStatus.applied = merged.applied;
+      itemStatus.preserved = (merged.skipped || [])
+        .filter((s) => s.reason === "preserve_existing")
+        .map((s) => s.path);
+      itemStatus.rejectedEmpty = (merged.skipped || [])
+        .filter((s) => s.reason === "empty_incoming")
+        .map((s) => s.path);
       report.fieldsPopulated += merged.applied.length;
+      report.preservedExistingFields += itemStatus.preserved.length;
 
       const externalApplied = merged.applied.filter((p) => {
         const meta = merged.item?._enrichment?.fields?.[p];
@@ -617,13 +633,34 @@ const enrichItems = async ({
       report.localFieldsApplied =
         (report.localFieldsApplied || 0) + localApplied.length;
 
+      const unmatchedReasons = providerStatuses
+        .filter((s) => s.status === "unmatched" || s.status === "unresolved")
+        .map(
+          (s) =>
+            `${s.kind || "entity"}:${s.reason || "no_provider_result"}`
+        );
+      const mismatchRejected = providerStatuses.filter(
+        (s) => s.reason === "identity_mismatch"
+      ).length;
+      if (mismatchRejected) {
+        report.rejectedMismatchedFields += mismatchRejected;
+        itemStatus.rejectedMismatched = mismatchRejected;
+      }
+
       // Status / counters must agree with UI (enrichmentStatus on the item).
       // Do not count a lead as enriched when provider match failed and only
       // local/native fields (or nothing durable) were applied after unmatched.
       if (itemStatus.status === "unmatched") {
+        if (!itemStatus.reason) {
+          itemStatus.reason =
+            unmatchedReasons.join(";") || "no_provider_result";
+        }
         if (externalApplied.length) {
+          // Person or company matched enough fields → partial, not unmatched.
           itemStatus.status = "partial";
+          report.unmatched = Math.max(0, (report.unmatched || 0) - 1);
           report.enriched += 1;
+          report.enrichedPartial += 1;
         }
         // else: remain unmatched; do not increment enriched
       } else if (merged.applied.length) {
@@ -637,11 +674,12 @@ const enrichItems = async ({
                   ? "partial"
                   : "enriched";
         }
-        if (
-          itemStatus.status === "enriched" ||
-          itemStatus.status === "partial"
-        ) {
+        if (itemStatus.status === "enriched") {
           report.enriched += 1;
+          report.enrichedFull += 1;
+        } else if (itemStatus.status === "partial") {
+          report.enriched += 1;
+          report.enrichedPartial += 1;
         }
       } else if (itemStatus.status === "skipped") {
         itemStatus.reason = itemStatus.reason || "nothing_applied";

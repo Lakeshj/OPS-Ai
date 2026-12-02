@@ -163,15 +163,20 @@ const fixturePath = path.join(
     assert.equal(passthrough.rows.length, 10);
   });
 
-  await check("M10311-6 Normalize preserves candidateOpportunity + qualifiedLead false", () => {
+  await check("M10311-6 Normalize preserves qualifiedLead from buyer filter", () => {
     const items = normalizeLeadItems(recentResult.rows, {
       provider: "apify",
       operation: "discover_by_category",
       queries: ["Looking for SEO agency"],
     });
     assert.ok(items.length > 0);
-    assert.equal(items[0].qualifiedLead, false);
     assert.equal(items[0].candidateOpportunity, true);
+    // Direct buyers must remain qualified after normalize (M13.2.7).
+    const qualified = items.filter((i) => i.qualifiedLead === true);
+    assert.ok(
+      qualified.length >= 1,
+      "expected at least one qualifiedLead=true from filter"
+    );
     assert.ok(items[0].content && !/Show more/i.test(items[0].content));
   });
 

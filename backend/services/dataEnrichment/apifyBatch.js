@@ -25,6 +25,82 @@ const publicIdFromUrl = (url) => {
   return key.split("/in/")[1]?.split(/[?#/]/)[0] || "";
 };
 
+/** Normalize company LinkedIn URLs (strip /about /posts trailing path noise). */
+const normCompanyKey = (value) =>
+  normKey(value).replace(
+    /\/(posts|about|people|jobs|life|insights|videos|admin)\/?$/i,
+    ""
+  );
+
+const companySlugFromUrl = (url) => {
+  const key = normCompanyKey(url);
+  if (!key.includes("/company/")) return "";
+  return key.split("/company/")[1]?.split(/[?#/]/)[0] || "";
+};
+
+/**
+ * Strict company identity match. Never treats empty slugs as equal.
+ * Never matches by array index. Rejects conflicting identities.
+ */
+const companyIdentitiesMatch = (requestedKey, row) => {
+  if (!row || typeof row !== "object") return false;
+  const want = String(requestedKey || "").trim();
+  if (!want) return false;
+
+  const wantCompany = normCompanyKey(want);
+  const wantSlug = companySlugFromUrl(wantCompany);
+  const rowUrl = normCompanyKey(
+    row.linkedinUrl || row.url || row.companyUrl || row.companyLinkedInUrl || ""
+  );
+  const rowSlug =
+    companySlugFromUrl(rowUrl) ||
+    String(row.universalName || row.vanityName || "")
+      .trim()
+      .toLowerCase();
+  const rowId = String(row.companyId || row.id || "").trim();
+
+  // LinkedIn company URL / slug
+  if (wantSlug && rowSlug && wantSlug === rowSlug) return true;
+  if (wantSlug && rowUrl && rowUrl.includes(`/company/${wantSlug}`)) return true;
+  if (wantCompany && rowUrl && wantCompany === rowUrl) return true;
+
+  // Stable provider company id only when requested key is that id
+  if (rowId && want === rowId) return true;
+
+  // Domain / website request (non-LinkedIn identity keys)
+  const wantIsLinkedIn = /linkedin\.com/i.test(want);
+  if (!wantIsLinkedIn) {
+    const wantHost = want
+      .replace(/^https?:\/\//i, "")
+      .replace(/^www\./i, "")
+      .split("/")[0]
+      .toLowerCase();
+    const rowWebsite = String(row.website || row.websiteUrl || "")
+      .replace(/^https?:\/\//i, "")
+      .replace(/^www\./i, "")
+      .split("/")[0]
+      .toLowerCase();
+    if (wantHost && rowWebsite && wantHost === rowWebsite) return true;
+  }
+
+  return false;
+};
+
+const pickCompanyRow = (items, requestedKey) => {
+  const list = Array.isArray(items) ? items : [];
+  const matched = list.find((r) => companyIdentitiesMatch(requestedKey, r));
+  if (matched) return matched;
+  // Single-result only when it independently matches the requested identity.
+  // Never assume one dataset row belongs to every requested company.
+  if (list.length === 1 && companyIdentitiesMatch(requestedKey, list[0])) {
+    return list[0];
+  }
+  return null;
+};
+
+/** Cache schema version — bumps invalidate contaminated firmographics:v1 entries. */
+const COMPANY_FIELDS_KEY = "firmographics:v2";
+
 const chunkArray = (arr, size) => {
   const out = [];
   const n = Math.max(1, Number(size) || 10);
@@ -143,8 +219,8 @@ const createApifyLookupSession = ({
     workspaceId,
     provider: "apify",
     kind: "company",
-    identityKey,
-    fieldsKey: "firmographics",
+    identityKey: normCompanyKey(identityKey) || String(identityKey || "").trim(),
+    fieldsKey: COMPANY_FIELDS_KEY,
   });
 
   const getCachedProfile = async (url) => {
@@ -155,7 +231,12 @@ const createApifyLookupSession = ({
 
   const getCachedCompany = async (identityKey) => {
     const cached = await getCachedDurable(companyKeyParts(identityKey));
-    if (cached) cacheHits += 1;
+    if (!cached) return null;
+    // Revalidate before reuse — reject contaminated / mismatched cache rows.
+    if (!companyIdentitiesMatch(identityKey, cached)) {
+      return null;
+    }
+    cacheHits += 1;
     return cached;
   };
 
@@ -270,9 +351,10 @@ const createApifyLookupSession = ({
     ];
     const need = [];
     for (const key of unique) {
-      const cached = await getCachedDurable(companyKeyParts(key));
-      if (cached) cacheHits += 1;
-      else need.push(key);
+      const cached = await getCachedCompany(key);
+      if (cached) {
+        /* cacheHits already counted inside getCachedCompany */
+      } else need.push(key);
     }
     if (!need.length || !allowLive || !credential) {
       return {
@@ -318,19 +400,7 @@ const createApifyLookupSession = ({
         const key = chunk[i];
         // Always mark — prevent duplicate company Actor charges on miss.
         companyBatchAttempted.add(key);
-        const want = normKey(key);
-        const row =
-          items.find((r) => {
-            if (!r || typeof r !== "object") return false;
-            const url = normKey(r.linkedinUrl || r.url || "");
-            if (!url || !want) return false;
-            return (
-              url === want ||
-              url.includes(want) ||
-              want.includes(url) ||
-              publicIdFromUrl(url) === publicIdFromUrl(want)
-            );
-          }) || null;
+        const row = pickCompanyRow(items, key);
         if (row) {
           matched += 1;
           await setCachedDurable(companyKeyParts(key), row, cacheTtlMs);
@@ -422,6 +492,7 @@ const createApifyLookupSession = ({
       const cached = await getCachedCompany(key);
       if (cached) return cached;
       if (fixtureCompany) {
+        if (!companyIdentitiesMatch(key, fixtureCompany)) return null;
         await setCachedDurable(companyKeyParts(key), fixtureCompany, cacheTtlMs);
         return fixtureCompany;
       }
@@ -443,7 +514,7 @@ const createApifyLookupSession = ({
         fetchImpl,
         signal,
       });
-      const company = collected.items?.[0] || null;
+      const company = pickCompanyRow(collected.items, key);
       if (company) await setCachedDurable(companyKeyParts(key), company, cacheTtlMs);
       return company;
     })().finally(() => {
@@ -475,8 +546,13 @@ module.exports = {
   chunkArray,
   pickProfileRow,
   pickProfileRowAtIndex,
+  pickCompanyRow,
+  companyIdentitiesMatch,
+  companySlugFromUrl,
+  normCompanyKey,
   normKey,
   publicIdFromUrl,
+  COMPANY_FIELDS_KEY,
   DEFAULT_PROFILE_CHUNK,
   DEFAULT_COMPANY_CHUNK,
 };

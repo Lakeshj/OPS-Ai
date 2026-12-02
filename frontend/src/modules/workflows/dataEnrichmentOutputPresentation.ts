@@ -22,7 +22,7 @@ export type DataEnrichmentReadableBlock = {
   }>;
 };
 
-const LIST_PREVIEW = 10;
+const LIST_PREVIEW = 50;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value)
@@ -111,11 +111,13 @@ export function resolveDataEnrichmentOutputPresentation(args: {
     if (!args.items?.length) return null;
   }
   const rows = items.length ? items : args.items;
-  const enriched = rows.filter(
-    (r) =>
-      String(r.enrichmentStatus || "") === "enriched" ||
-      String(r.enrichmentStatus || "") === "partial"
+  const enrichedFull = rows.filter(
+    (r) => String(r.enrichmentStatus || "") === "enriched"
   ).length;
+  const enrichedPartial = rows.filter(
+    (r) => String(r.enrichmentStatus || "") === "partial"
+  ).length;
+  const enriched = enrichedFull + enrichedPartial;
   const unmatched = rows.filter(
     (r) => String(r.enrichmentStatus || "") === "unmatched"
   ).length;
@@ -147,17 +149,19 @@ export function resolveDataEnrichmentOutputPresentation(args: {
       layout: "lead_list",
       lines: [
         { label: "Leads", value: String(rows.length) },
+        { label: "Fully enriched", value: String(enrichedFull) },
+        { label: "Partially enriched", value: String(enrichedPartial) },
         { label: "Enriched", value: String(enriched) },
         { label: "Unmatched", value: String(unmatched) },
         { label: "Skipped", value: String(skipped) },
         { label: "Failed", value: String(failed) },
       ],
-      text: `${rows.length} lead(s) · enriched ${enriched} · unmatched ${unmatched} · skipped ${skipped} · failed ${failed}`,
+      text: `${rows.length} lead(s) · enriched ${enriched} (${enrichedFull} full · ${enrichedPartial} partial) · unmatched ${unmatched} · skipped ${skipped} · failed ${failed}`,
       listRows,
     },
   ];
 
-  rows.slice(0, 25).forEach((json, i) => {
+  rows.slice(0, 50).forEach((json, i) => {
     const lines = fieldLines(json);
     blocks.push({
       title: leadTitle(json, i),

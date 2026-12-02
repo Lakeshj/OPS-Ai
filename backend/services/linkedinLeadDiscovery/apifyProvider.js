@@ -277,6 +277,7 @@ const search = async (spec = {}) => {
     operation: spec.operation,
     categoryIds: spec.categoryIds,
     maxResults,
+    qualificationMode: spec.qualificationMode,
   });
   const limited = applyBuyerFilter
     ? filtered.rows

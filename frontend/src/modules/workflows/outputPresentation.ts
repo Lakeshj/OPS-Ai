@@ -35,6 +35,7 @@ import {
   type LeadDiscoveryReadableBlock,
 } from "./leadDiscoveryOutputPresentation";
 import {
+  isDataEnrichmentOutputJson,
   isDataEnrichmentOutputItems,
   resolveDataEnrichmentOutputPresentation,
   type DataEnrichmentReadableBlock,
@@ -329,6 +330,53 @@ function buildResolved(
   );
 }
 
+/**
+ * Expand callable / mapFrom wrappers where a single json holds `result: Lead[]`
+ * without treating the wrapper itself as a lead. Dedupes by sourcePostUrl.
+ * Prefer nested enrichment leads even when the wrapper only has meta.provider.
+ */
+function expandNestedEnrichmentResultArrays(
+  items: Record<string, unknown>[]
+): Record<string, unknown>[] {
+  const expanded: Record<string, unknown>[] = [];
+  for (const item of items) {
+    const nested = item.result;
+    if (Array.isArray(nested) && nested.length) {
+      const nestedJsons = nested
+        .map((entry) => asPresentationJson(entry))
+        .filter(Boolean) as Record<string, unknown>[];
+      if (
+        nestedJsons.length &&
+        isDataEnrichmentOutputItems(nestedJsons)
+      ) {
+        expanded.push(...nestedJsons);
+        continue;
+      }
+    }
+    if (isDataEnrichmentOutputJson(item)) {
+      expanded.push(item);
+      continue;
+    }
+    expanded.push(item);
+  }
+
+  const seen = new Set<string>();
+  const deduped: Record<string, unknown>[] = [];
+  for (const row of expanded) {
+    const author = asRecord(row.author) || {};
+    const key = [
+      String(row.sourcePostUrl || ""),
+      String(author.profileUrl || ""),
+      String(author.name || ""),
+      String(row.enrichmentStatus || ""),
+    ].join("|");
+    if (seen.has(key) && key.replace(/\|/g, "")) continue;
+    seen.add(key);
+    deduped.push(row);
+  }
+  return deduped;
+}
+
 function extractItemsAndOutput(value: unknown): {
   items: Record<string, unknown>[] | null;
   output: Record<string, unknown> | null;
@@ -343,8 +391,11 @@ function extractItemsAndOutput(value: unknown): {
       .map((entry) => asPresentationJson(entry))
       .filter(Boolean) as Record<string, unknown>[];
     if (jsons.length === root.items.length) {
+      const needsExpand = jsons.some((row) => Array.isArray(row.result));
       return {
-        items: jsons,
+        items: needsExpand
+          ? expandNestedEnrichmentResultArrays(jsons)
+          : jsons,
         output: asRecord(root.output),
         shape: "items_array",
       };
@@ -408,6 +459,24 @@ export function resolveOutputPresentation(
     return buildResolved([json], "root", value);
   }
 
+  // Enrichment callable envelopes often put real leads on `result` while
+  // `items` holds a single mapFrom wrapper. Prefer enrichment `result` only.
+  if (Array.isArray(json.result) && json.result.length) {
+    const resultJsons = expandNestedEnrichmentResultArrays(
+      json.result
+        .map((entry) => asPresentationJson(entry))
+        .filter(Boolean) as Record<string, unknown>[]
+    );
+    if (resultJsons.length && isDataEnrichmentOutputItems(resultJsons)) {
+      const built = buildDataEnrichmentResolved(
+        resultJsons,
+        "result_array",
+        value
+      );
+      if (built) return built;
+    }
+  }
+
   // Single obvious wrapper: result | data | output | items
   for (const key of WRAPPER_KEYS) {
     if (!Object.prototype.hasOwnProperty.call(json, key)) continue;
@@ -415,10 +484,17 @@ export function resolveOutputPresentation(
 
     if (Array.isArray(nested)) {
       if (nested.length === 0) continue;
-      const nestedJsons = nested
+      let nestedJsons = nested
         .map((entry) => asPresentationJson(entry))
         .filter(Boolean) as Record<string, unknown>[];
-      if (nestedJsons.length === nested.length) {
+      // Only expand nested enrichment result wrappers; leave other providers intact.
+      if (nestedJsons.some((row) => Array.isArray(row.result))) {
+        const expanded = expandNestedEnrichmentResultArrays(nestedJsons);
+        if (isDataEnrichmentOutputItems(expanded)) {
+          nestedJsons = expanded;
+        }
+      }
+      if (nestedJsons.length) {
         const outputEnvelope =
           key === "items" ? asRecord(json.output) : null;
         const built = buildResolved(

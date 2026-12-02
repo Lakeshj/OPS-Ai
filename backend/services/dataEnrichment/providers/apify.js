@@ -12,6 +12,12 @@ const {
   setCachedDurable,
 } = require("../durableCache");
 const {
+  pickCompanyRow,
+  companyIdentitiesMatch,
+  COMPANY_FIELDS_KEY,
+  normCompanyKey,
+} = require("../apifyBatch");
+const {
   personLookupAllowed,
   isPersonLinkedIn,
   isCompanyLinkedIn,
@@ -443,7 +449,11 @@ const enrichApify = async ({
           statuses.push({ kind: "person", status: mapped.status || "matched" });
         }
       } else if (!statuses.some((s) => s.kind === "person")) {
-        statuses.push({ kind: "person", status: "unmatched" });
+        const reason =
+          lookupSession && identity.personLinkedInUrl
+            ? "batch_attempted_or_no_provider_result"
+            : "no_provider_result";
+        statuses.push({ kind: "person", status: "unmatched", reason });
       }
     }
   }
@@ -478,18 +488,21 @@ const enrichApify = async ({
         workspaceId,
         provider: "apify",
         kind: "company",
-        identityKey,
-        fieldsKey: "firmographics",
+        identityKey: normCompanyKey(identityKey) || identityKey,
+        fieldsKey: COMPANY_FIELDS_KEY,
       };
       let company = null;
       if (lookupSession) {
         company = await lookupSession.getCompany(identityKey, { fixtureCompany });
       } else {
       const cached = await getCachedDurable(keyParts);
-      company = cached;
+      company =
+        cached && companyIdentitiesMatch(identityKey, cached) ? cached : null;
       if (!company && fixtureCompany) {
-        company = fixtureCompany;
-        await setCachedDurable(keyParts, company, cacheTtlMs);
+        if (companyIdentitiesMatch(identityKey, fixtureCompany)) {
+          company = fixtureCompany;
+          await setCachedDurable(keyParts, company, cacheTtlMs);
+        }
       } else if (!company && allowLive) {
         const charge = estimateCompanyCharge(1);
         if (
@@ -526,7 +539,7 @@ const enrichApify = async ({
             fetchImpl,
             signal,
           });
-          company = collected.items?.[0] || null;
+          company = pickCompanyRow(collected.items, identityKey);
           if (company) await setCachedDurable(keyParts, company, cacheTtlMs);
         }
         } else if (!company && !allowLive) {
@@ -538,7 +551,7 @@ const enrichApify = async ({
         }
       }
 
-      if (company) {
+      if (company && companyIdentitiesMatch(identityKey, company)) {
         const mapped = mapCompany(company);
         for (const [k, v] of Object.entries(mapped.patch)) {
           if (patch[k] == null) patch[k] = v;
@@ -547,8 +560,20 @@ const enrichApify = async ({
           if (fieldMeta[k] == null) fieldMeta[k] = v;
         }
         statuses.push({ kind: "company", status: "matched" });
+      } else if (company && !companyIdentitiesMatch(identityKey, company)) {
+        statuses.push({
+          kind: "company",
+          status: "unmatched",
+          reason: "identity_mismatch",
+        });
       } else if (!statuses.some((s) => s.kind === "company")) {
-        statuses.push({ kind: "company", status: "unmatched" });
+        statuses.push({
+          kind: "company",
+          status: "unmatched",
+          reason: lookupSession
+            ? "batch_attempted_or_no_provider_result"
+            : "no_provider_result",
+        });
       }
     }
   }
