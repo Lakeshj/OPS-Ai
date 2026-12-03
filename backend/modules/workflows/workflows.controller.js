@@ -831,6 +831,27 @@ const listSheetTabs = asyncHandler(async (req, res) => {
   );
 });
 
+/** M13.2.10 — header-row-only Google Sheets read (no body rows). */
+const fetchSheetHeaders = asyncHandler(async (req, res) => {
+  const resources = require("../../services/workflowGoogleResources.service");
+  const credentialId = String(req.query.credentialId || "").trim();
+  const workspaceId = String(req.query.workspaceId || "").trim();
+  const spreadsheetId = String(req.query.spreadsheetId || "").trim();
+  const sheetName = String(req.query.sheetName || "").trim();
+  const headerRow = req.query.headerRow;
+  const range = String(req.query.range || "").trim();
+  res.json(
+    await resources.fetchSheetHeaderRow({
+      credentialId,
+      workspaceId,
+      spreadsheetId,
+      sheetName,
+      headerRow,
+      range: range || undefined,
+    })
+  );
+});
+
 const listGscMcpTools = asyncHandler(async (req, res) => {
   const host = require("../../services/mcpPluginHost.service");
   const payload = await host.listGscMcpTools({
@@ -1508,6 +1529,7 @@ module.exports = {
   listGa4Properties,
   listGmailLabels,
   listSheetTabs,
+  fetchSheetHeaders,
   listGscMcpTools,
   executeGscMcpTool,
   gscMcpIntentHints,

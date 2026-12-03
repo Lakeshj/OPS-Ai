@@ -1048,4 +1048,36 @@ export const workflowCredentialsApi = {
     apiClient.get<{ sheets: { title: string; sheetId?: number }[] }>(
       `/workflows/google-oauth/sheet-tabs?workspaceId=${encodeURIComponent(workspaceId)}&credentialId=${encodeURIComponent(credentialId)}&spreadsheetId=${encodeURIComponent(spreadsheetId)}`
     ),
+
+  /** M13.2.10 — header row only (no spreadsheet body / lead rows). */
+  fetchSheetHeaders: (params: {
+    workspaceId: string;
+    credentialId: string;
+    spreadsheetId: string;
+    sheetName: string;
+    headerRow?: number;
+    range?: string;
+  }) => {
+    const q = new URLSearchParams({
+      workspaceId: params.workspaceId,
+      credentialId: params.credentialId,
+      spreadsheetId: params.spreadsheetId,
+      sheetName: params.sheetName,
+    });
+    if (params.headerRow != null) q.set("headerRow", String(params.headerRow));
+    if (params.range) q.set("range", params.range);
+    return apiClient.get<{
+      spreadsheetId: string;
+      sheetName: string;
+      headerRow: number;
+      range: string;
+      startColumn: string;
+      headerCount: number;
+      headers: Array<{
+        index: number;
+        columnLetter: string;
+        header: string;
+      }>;
+    }>(`/workflows/google-oauth/sheet-headers?${q.toString()}`);
+  },
 };

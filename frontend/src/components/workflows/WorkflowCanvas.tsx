@@ -55,6 +55,7 @@ import {
   PanelRight,
   Plus,
   Settings2,
+  Undo2,
   Upload,
 } from "lucide-react";
 import { redactOrchestrationOutput } from "@/modules/workflows/subworkflowUx";
@@ -1282,6 +1283,8 @@ function WorkflowCanvasInner({
   const [autosaveNote, setAutosaveNote] = useState("");
   const history = useWorkflowHistory({ nodes, edges });
   const historyPushedRef = useRef(false);
+  /** One Undo snapshot for a burst of inspector/config edits. */
+  const configHistoryArmedRef = useRef(false);
 
   const selectedId = selectedIds.size > 0 ? [...selectedIds][0] : null;
 
@@ -1334,9 +1337,20 @@ function WorkflowCanvasInner({
     setRightPanel((prev) => (prev === panel ? null : panel));
   }, []);
 
-  const pushHistory = useCallback(() => {
-    history.push(nodes, edges);
-  }, [history, nodes, edges]);
+  const pushHistory = useCallback(
+    (label = "Edit workflow") => {
+      history.push(nodes, edges, label);
+    },
+    [history, nodes, edges]
+  );
+
+  // M13.2.10 — clear single-step Undo when switching workflows.
+  useEffect(() => {
+    history.clear();
+    configHistoryArmedRef.current = false;
+    historyPushedRef.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only on workflow switch
+  }, [workflowId]);
 
   const applyEditorSession = useCallback(
     (session: WorkflowEditorSession) => {
@@ -1671,7 +1685,8 @@ function WorkflowCanvasInner({
         );
         return;
       }
-      pushHistory();
+      pushHistory("Reconnect");
+      configHistoryArmedRef.current = false;
       setEdges((eds) => {
         const next = reconnectEdge(oldEdge, newConnection, eds);
         return next.map((e) => {
@@ -1960,7 +1975,8 @@ function WorkflowCanvasInner({
 
   const toggleDisableNode = useCallback(
     (nodeId: string) => {
-      pushHistory();
+      pushHistory("Toggle disable");
+      configHistoryArmedRef.current = false;
       setNodes((prev) =>
         prev.map((n) =>
           n.id === nodeId
@@ -1984,7 +2000,7 @@ function WorkflowCanvasInner({
       toast.error("Select nodes to duplicate");
       return;
     }
-    pushHistory();
+    pushHistory("Duplicate node");
     const snap = duplicateSnapshot(nodes, edges, selectedIds);
     setNodes((prev) => [...prev, ...snap.nodes]);
     setEdges((prev) => [...prev, ...snap.edges]);
@@ -2008,7 +2024,7 @@ function WorkflowCanvasInner({
       toast.error("Nothing to paste");
       return;
     }
-    pushHistory();
+    pushHistory("Paste nodes");
     const pasted = pasteSnapshot(snap);
     setNodes((prev) => [...prev, ...pasted.nodes]);
     setEdges((prev) => [...prev, ...pasted.edges]);
@@ -2025,7 +2041,7 @@ function WorkflowCanvasInner({
       }
 
       // One undo entry for the whole Tidy (positions only).
-      pushHistory();
+      pushHistory("Tidy layout");
       setNodes((prev) =>
         prev.map((n, index) => {
           const pos = result.positions[n.id];
@@ -2055,7 +2071,8 @@ function WorkflowCanvasInner({
   const deleteEdge = useCallback(
     (edgeId: string) => {
       const edge = edges.find((e) => e.id === edgeId);
-      pushHistory();
+      pushHistory("Delete connection");
+      configHistoryArmedRef.current = false;
       setEdges((prev) => prev.filter((e) => e.id !== edgeId));
       setSelectedEdgeId(null);
       if (edge?.target) {
@@ -2073,7 +2090,8 @@ function WorkflowCanvasInner({
     (edgeId: string, libraryNode: LibraryNode) => {
       const edge = edges.find((e) => e.id === edgeId);
       if (!edge) return;
-      pushHistory();
+      pushHistory("Insert node");
+      configHistoryArmedRef.current = false;
       const source = nodes.find((n) => n.id === edge.source);
       const target = nodes.find((n) => n.id === edge.target);
       if (!source || !target) return;
@@ -2148,7 +2166,8 @@ function WorkflowCanvasInner({
     (sourceId: string, libraryNode: LibraryNode, sourceHandle?: string | null) => {
       const source = nodes.find((n) => n.id === sourceId);
       if (!source) return;
-      pushHistory();
+      pushHistory("Add node");
+      configHistoryArmedRef.current = false;
       const engineType = resolveEngineType(libraryNode);
       const id = `${engineType}-${Date.now()}`;
       const position = {
@@ -2224,7 +2243,8 @@ function WorkflowCanvasInner({
         toast.error(typed.message);
         return;
       }
-      pushHistory();
+      pushHistory("Add node");
+      configHistoryArmedRef.current = false;
       const id = `${engineType}-${Date.now()}`;
       const position = {
         x: target.position.x + (targetHandle === "tools" ? 40 : -40),
@@ -2420,7 +2440,8 @@ function WorkflowCanvasInner({
     }
 
     // Triggers/schedules/webhooks are deletable — Execute will require a start node later.
-    pushHistory();
+    pushHistory("Delete node");
+    configHistoryArmedRef.current = false;
     const remaining = nodes.filter((n) => n.id !== id);
     setNodes(remaining);
     setEdges((prev) => prev.filter((e) => e.source !== id && e.target !== id));
@@ -2645,7 +2666,8 @@ function WorkflowCanvasInner({
         );
         const result = nodes.find((n) => n.type === "result");
         if (start && result) {
-          pushHistory();
+          pushHistory("Add node");
+          configHistoryArmedRef.current = false;
           const id = `aiAgent-${Date.now()}`;
           const data = dataFromLibraryNode(
             libraryNode,
@@ -2724,10 +2746,31 @@ function WorkflowCanvasInner({
     toast.success(`Added ${libraryNode.name}`);
   };
 
+  const performUndo = useCallback(() => {
+    if (!history.canUndo) return;
+    const prev = history.undo();
+    if (!prev) return;
+    setNodes(
+      prev.nodes.map((n, index) => ({
+        ...n,
+        position: normalizeFlowPosition(n.position, index),
+      }))
+    );
+    setEdges(prev.edges);
+    configHistoryArmedRef.current = false;
+    toast.message("Undid last change");
+  }, [history, setNodes, setEdges]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (target?.isContentEditable) return;
+      if (target?.closest?.("[contenteditable='true']")) return;
+      if (target?.closest?.(".cm-editor, .monaco-editor, [role='textbox']")) {
+        return;
+      }
 
       const mod = e.ctrlKey || e.metaKey;
 
@@ -2753,30 +2796,7 @@ function WorkflowCanvasInner({
       }
       if (mod && e.key === "z" && !e.shiftKey) {
         e.preventDefault();
-        const prev = history.undo({ nodes, edges });
-        if (prev) {
-          setNodes(
-            prev.nodes.map((n, index) => ({
-              ...n,
-              position: normalizeFlowPosition(n.position, index),
-            }))
-          );
-          setEdges(prev.edges);
-        }
-        return;
-      }
-      if ((mod && e.key === "y") || (mod && e.shiftKey && e.key === "z")) {
-        e.preventDefault();
-        const next = history.redo({ nodes, edges });
-        if (next) {
-          setNodes(
-            next.nodes.map((n, index) => ({
-              ...n,
-              position: normalizeFlowPosition(n.position, index),
-            }))
-          );
-          setEdges(next.edges);
-        }
+        performUndo();
         return;
       }
       if (e.key === "F2" && selectedId) {
@@ -2815,13 +2835,10 @@ function WorkflowCanvasInner({
     duplicateSelection,
     nodes,
     edges,
-    history,
-    setNodes,
-    setEdges,
+    performUndo,
     selectedId,
     selectedEdgeId,
     deleteEdge,
-    pushHistory,
     tidyWorkflow,
   ]);
 
@@ -2850,6 +2867,14 @@ function WorkflowCanvasInner({
       if (pruned.length !== edges.length) {
         setEdges(pruned);
       }
+    }
+
+    if (
+      isExecutionAffectingPatch(nextPatch) &&
+      !configHistoryArmedRef.current
+    ) {
+      pushHistory("Edit node configuration");
+      configHistoryArmedRef.current = true;
     }
 
     if (isExecutionAffectingPatch(nextPatch)) {
@@ -3098,6 +3123,25 @@ function WorkflowCanvasInner({
             disabled={historicalView}
           />
         </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-9 w-9 shrink-0"
+          onClick={() => performUndo()}
+          disabled={historicalView || !history.canUndo}
+          title={
+            history.canUndo
+              ? `Undo: ${history.lastLabel || "last change"} (Ctrl+Z)`
+              : "Nothing to undo"
+          }
+          aria-label="Undo"
+          data-testid="workflow-undo"
+          // history.tick forces re-render when the single Undo slot changes
+          data-history-tick={history.tick}
+        >
+          <Undo2 className="h-4 w-4" />
+        </Button>
         <Button
           type="button"
           variant="outline"
@@ -3357,15 +3401,20 @@ function WorkflowCanvasInner({
                 );
                 void removeOrphanedNodeCredentials(removedNodes, remaining);
               }
-              const hasMove = changes.some(
+              const dragStarting = changes.some(
+                (c) => c.type === "position" && c.dragging === true
+              );
+              const dragEnded = changes.some(
                 (c) => c.type === "position" && c.dragging === false
               );
-              if (hasMove && !historyPushedRef.current) {
-                pushHistory();
+              // Snapshot once at drag start so Undo restores pre-move positions.
+              if (dragStarting && !historyPushedRef.current) {
+                pushHistory("Move node");
+                configHistoryArmedRef.current = false;
                 historyPushedRef.current = true;
-                setTimeout(() => {
-                  historyPushedRef.current = false;
-                }, 0);
+              }
+              if (dragEnded) {
+                historyPushedRef.current = false;
               }
               onNodesChange(changes);
             }}
@@ -3378,7 +3427,8 @@ function WorkflowCanvasInner({
                 toast.error(getConnectionRejectMessage(c, nodes, edges));
                 return;
               }
-              pushHistory();
+              pushHistory("Add connection");
+              configHistoryArmedRef.current = false;
               onConnect(c);
               if (c.target) {
                 void invalidateEditorCache({

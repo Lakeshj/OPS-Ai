@@ -391,6 +391,7 @@ function renderSpecial(
           param={param}
           values={values}
           onChange={onChange}
+          workspaceId={context.workspaceId}
           previewContext={context.previewContext}
         />
       );

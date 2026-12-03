@@ -1,13 +1,18 @@
 import { useCallback, useRef, useState } from "react";
 import type { Edge, Node } from "@xyflow/react";
 
-const MAX_HISTORY = 50;
+/** M13.2.10 — session-scoped single-step Undo only (no multi-level / Redo UI). */
+const MAX_HISTORY = 1;
 
 export type HistoryState = { nodes: Node[]; edges: Edge[] };
 
-export function useWorkflowHistory(initial: HistoryState) {
-  const pastRef = useRef<HistoryState[]>([]);
-  const futureRef = useRef<HistoryState[]>([]);
+type HistoryEntry = {
+  state: HistoryState;
+  label: string;
+};
+
+export function useWorkflowHistory(_initial?: HistoryState) {
+  const pastRef = useRef<HistoryEntry[]>([]);
   const [tick, setTick] = useState(0);
 
   const snapshot = useCallback(
@@ -17,43 +22,45 @@ export function useWorkflowHistory(initial: HistoryState) {
   );
 
   const push = useCallback(
-    (nodes: Node[], edges: Edge[]) => {
+    (nodes: Node[], edges: Edge[], label = "Edit workflow") => {
+      // Immutable clone so later mutations cannot alter the stored snapshot.
       pastRef.current = [
-        ...pastRef.current.slice(-(MAX_HISTORY - 1)),
-        snapshot(nodes, edges),
-      ];
-      futureRef.current = [];
+        {
+          state: snapshot(nodes, edges),
+          label: String(label || "Edit workflow"),
+        },
+      ].slice(-MAX_HISTORY);
       setTick((t) => t + 1);
     },
     [snapshot]
   );
 
-  const undo = useCallback((current: HistoryState): HistoryState | null => {
+  const undo = useCallback((): HistoryState | null => {
     if (pastRef.current.length === 0) return null;
-    const prev = pastRef.current.pop()!;
-    futureRef.current.push(snapshot(current.nodes, current.edges));
+    const entry = pastRef.current.pop()!;
     setTick((t) => t + 1);
-    return prev;
+    // Return a fresh clone so callers cannot mutate the consumed snapshot.
+    return snapshot(entry.state.nodes, entry.state.edges);
   }, [snapshot]);
 
-  const redo = useCallback((current: HistoryState): HistoryState | null => {
-    if (futureRef.current.length === 0) return null;
-    const next = futureRef.current.pop()!;
-    pastRef.current.push(snapshot(current.nodes, current.edges));
+  const clear = useCallback(() => {
+    pastRef.current = [];
     setTick((t) => t + 1);
-    return next;
-  }, [snapshot]);
+  }, []);
 
   const canUndo = pastRef.current.length > 0;
-  const canRedo = futureRef.current.length > 0;
+  const lastLabel =
+    pastRef.current.length > 0
+      ? pastRef.current[pastRef.current.length - 1]!.label
+      : null;
 
   /**
    * Part 14A — push one snapshot before a multi-edit Copilot apply.
    * Callers should push(before) once, then apply all graph mutations.
    */
   const pushTransaction = useCallback(
-    (nodes: Node[], edges: Edge[]) => {
-      push(nodes, edges);
+    (nodes: Node[], edges: Edge[], label = "Apply plan") => {
+      push(nodes, edges, label);
     },
     [push]
   );
@@ -62,9 +69,9 @@ export function useWorkflowHistory(initial: HistoryState) {
     push,
     pushTransaction,
     undo,
-    redo,
+    clear,
     canUndo,
-    canRedo,
+    lastLabel,
     tick,
   };
 }

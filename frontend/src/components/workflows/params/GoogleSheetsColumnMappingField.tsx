@@ -1,9 +1,18 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -17,10 +26,13 @@ import type { FieldPreviewContext } from "./ParamFields";
 import { ExpressionField } from "../ExpressionField";
 import { ItemFieldSelector } from "../ItemFieldSelector";
 import {
+  applyFetchedHeaderSelections,
+  buildFetchedHeaderReview,
   findDuplicateHeaders,
   mappingsFromHeaders,
   parseBulkHeaders,
   SHEETS_DATE_PATTERNS,
+  type FetchedHeaderReviewRow,
   type SheetsColumnMapping,
   type SheetsMappingSource,
   type SheetsValueFormat,
@@ -31,12 +43,15 @@ import {
   mergeItemFields,
   suggestFieldFromDescriptors,
 } from "@/modules/workflows/itemFieldSchema";
-import { ArrowDown, ArrowUp, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { workflowCredentialsApi } from "@/modules/workflows/api";
+import { toast } from "sonner";
+import { ArrowDown, ArrowUp, Download, Plus, RefreshCw, Trash2 } from "lucide-react";
 
 type Props = {
   param: ParamDescriptor;
   values: WorkflowNodeData;
   onChange: (patch: WorkflowNodeData) => void;
+  workspaceId?: string;
   previewContext?: FieldPreviewContext;
 };
 
@@ -83,12 +98,36 @@ const asMappings = (raw: unknown): SheetsColumnMapping[] => {
 export function GoogleSheetsColumnMappingField({
   values,
   onChange,
+  workspaceId,
   previewContext,
 }: Props) {
   const mappings = asMappings(values.columnMappings);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [fetchingHeaders, setFetchingHeaders] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewMeta, setReviewMeta] = useState<{
+    spreadsheetId: string;
+    sheetName: string;
+    headerRow: number;
+    range: string;
+  } | null>(null);
+  const [reviewRows, setReviewRows] = useState<FetchedHeaderReviewRow[]>([]);
+  const fetchRequestRef = useRef(0);
+
+  const credentialId = String(values.credentialId || "").trim();
+  const spreadsheetId = String(values.spreadsheetId || "").trim();
+  const sheetName = String(values.sheetName || "").trim();
+  const headerRowRaw = values.headerRow;
+  const headerRow =
+    headerRowRaw != null && Number.isFinite(Number(headerRowRaw))
+      ? Math.max(1, Math.floor(Number(headerRowRaw)))
+      : 1;
+  const rangeHint = String(values.range || "A:ZZ").trim() || "A:ZZ";
+  const canFetchHeaders = Boolean(
+    workspaceId && credentialId && spreadsheetId && sheetName && !spreadsheetId.includes("{{") && !sheetName.includes("{{")
+  );
 
   const upstream = useMemo(() => {
     const nodeId = previewContext?.nodeId;
@@ -213,6 +252,88 @@ export function GoogleSheetsColumnMappingField({
     patch({ mappingMode: "automatic", columnMappings: next });
   };
 
+  const fetchExistingHeaders = async () => {
+    if (!canFetchHeaders || !workspaceId) {
+      toast.error("Select a Google Sheets credential, spreadsheet, and tab first.");
+      return;
+    }
+    const requestId = ++fetchRequestRef.current;
+    const expected = {
+      credentialId,
+      spreadsheetId,
+      sheetName,
+      headerRow,
+    };
+    setFetchingHeaders(true);
+    try {
+      const result = await workflowCredentialsApi.fetchSheetHeaders({
+        workspaceId,
+        credentialId,
+        spreadsheetId,
+        sheetName,
+        headerRow,
+        range: rangeHint,
+      });
+      // Discard stale responses if the user changed sheet selection mid-request.
+      if (requestId !== fetchRequestRef.current) return;
+      if (
+        String(values.credentialId || "").trim() !== expected.credentialId ||
+        String(values.spreadsheetId || "").trim() !== expected.spreadsheetId ||
+        String(values.sheetName || "").trim() !== expected.sheetName
+      ) {
+        toast.message("Sheet selection changed — discarded stale headers");
+        return;
+      }
+      const rows = buildFetchedHeaderReview({
+        headers: result.headers || [],
+        existingMappings: mappings,
+        suggest: (header) => suggestFieldFromDescriptors(header, fields),
+      });
+      if (!rows.some((r) => !r.empty)) {
+        toast.error("Header row is empty — nothing to import");
+        return;
+      }
+      setReviewMeta({
+        spreadsheetId: result.spreadsheetId,
+        sheetName: result.sheetName,
+        headerRow: result.headerRow,
+        range: result.range,
+      });
+      setReviewRows(rows);
+      setReviewOpen(true);
+    } catch (err) {
+      if (requestId !== fetchRequestRef.current) return;
+      const message =
+        err instanceof Error ? err.message : "Failed to fetch sheet headers";
+      toast.error(message);
+    } finally {
+      if (requestId === fetchRequestRef.current) setFetchingHeaders(false);
+    }
+  };
+
+  const applyReviewSelection = () => {
+    const selected = reviewRows.filter((r) => r.selected && !r.empty);
+    if (selected.some((r) => r.duplicate)) {
+      toast.error("Deselect duplicate headers before applying");
+      return;
+    }
+    if (!selected.length) {
+      toast.error("Select at least one header to apply");
+      return;
+    }
+    const next = applyFetchedHeaderSelections(mappings, reviewRows);
+    setMappings(next);
+    setReviewOpen(false);
+    setReviewRows([]);
+    setReviewMeta(null);
+    toast.success(
+      `Added ${Math.max(0, next.length - mappings.length)} header mapping(s)`
+    );
+  };
+
+  const reviewSelectable = reviewRows.filter((r) => !r.empty && !r.duplicate);
+  const reviewSelectedCount = reviewSelectable.filter((r) => r.selected).length;
+
   return (
     <div className="space-y-3">
       <div className="rounded-md border border-border/50 bg-muted/20 px-2 py-1.5 text-[10px] text-muted-foreground">
@@ -283,6 +404,22 @@ export function GoogleSheetsColumnMappingField({
             type="button"
             size="sm"
             variant="outline"
+            className="h-7 gap-1 text-[10px]"
+            onClick={() => void fetchExistingHeaders()}
+            disabled={!canFetchHeaders || fetchingHeaders}
+            title={
+              canFetchHeaders
+                ? "Read the header row only from the selected sheet"
+                : "Select credential, spreadsheet, and tab first"
+            }
+          >
+            <Download className="h-3 w-3" />
+            {fetchingHeaders ? "Fetching…" : "Fetch Existing Headers"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
             className="h-7 text-[10px]"
             onClick={() => setBulkOpen((v) => !v)}
           >
@@ -311,6 +448,170 @@ export function GoogleSheetsColumnMappingField({
           </Button>
         </div>
       </div>
+
+      <Dialog
+        open={reviewOpen}
+        onOpenChange={(open) => {
+          setReviewOpen(open);
+          if (!open) {
+            setReviewRows([]);
+            setReviewMeta(null);
+          }
+        }}
+      >
+        <DialogContent className="max-h-[85vh] max-w-2xl overflow-hidden sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Review sheet headers</DialogTitle>
+            <DialogDescription>
+              Header row only — no lead rows were downloaded. Apply adds missing
+              mapping rows; existing mappings stay unchanged.
+            </DialogDescription>
+          </DialogHeader>
+          {reviewMeta ? (
+            <div className="space-y-1 text-[11px] text-muted-foreground">
+              <div>
+                Spreadsheet:{" "}
+                <span className="text-foreground">{reviewMeta.spreadsheetId}</span>
+              </div>
+              <div>
+                Tab: <span className="text-foreground">{reviewMeta.sheetName}</span>
+                {" · "}
+                Header row:{" "}
+                <span className="text-foreground">{reviewMeta.headerRow}</span>
+                {" · "}
+                Range: <span className="font-mono text-foreground">{reviewMeta.range}</span>
+              </div>
+              <div>
+                Detected:{" "}
+                <span className="text-foreground">
+                  {reviewRows.filter((r) => !r.empty).length}
+                </span>{" "}
+                non-empty
+                {" · "}
+                Selected:{" "}
+                <span className="text-foreground">{reviewSelectedCount}</span>
+              </div>
+            </div>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-[10px]"
+              onClick={() =>
+                setReviewRows((prev) =>
+                  prev.map((r) =>
+                    r.empty || r.duplicate ? r : { ...r, selected: true }
+                  )
+                )
+              }
+            >
+              Select All
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-[10px]"
+              onClick={() =>
+                setReviewRows((prev) =>
+                  prev.map((r) => ({ ...r, selected: false }))
+                )
+              }
+            >
+              Deselect All
+            </Button>
+          </div>
+          <div className="max-h-[42vh] space-y-1 overflow-y-auto rounded-md border border-border/60 p-1">
+            {reviewRows.map((row, i) => (
+              <div
+                key={`review-${row.columnLetter}-${i}`}
+                className={`flex items-start gap-2 rounded px-2 py-1.5 text-[11px] ${
+                  row.duplicate
+                    ? "bg-destructive/10"
+                    : row.empty
+                      ? "opacity-50"
+                      : "hover:bg-muted/40"
+                }`}
+              >
+                <Checkbox
+                  checked={row.selected}
+                  disabled={row.empty || row.duplicate}
+                  onCheckedChange={(v) =>
+                    setReviewRows((prev) =>
+                      prev.map((r, idx) =>
+                        idx === i ? { ...r, selected: v === true } : r
+                      )
+                    )
+                  }
+                  className="mt-0.5"
+                />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-muted-foreground">
+                      {row.columnLetter}
+                    </span>
+                    <span className="truncate font-medium text-foreground">
+                      {row.empty ? "(empty)" : row.header}
+                    </span>
+                    {row.alreadyMapped ? (
+                      <span className="rounded bg-muted px-1 text-[9px] text-muted-foreground">
+                        already mapped
+                      </span>
+                    ) : null}
+                    {row.duplicate ? (
+                      <span className="rounded bg-destructive/20 px-1 text-[9px] text-destructive">
+                        duplicate
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="text-muted-foreground">
+                    {row.alreadyMapped ? (
+                      <>
+                        Current:{" "}
+                        <span className="text-foreground">
+                          {row.existingSource || "field"}
+                          {row.existingPath ? ` → ${row.existingPath}` : ""}
+                        </span>
+                      </>
+                    ) : row.suggestedPath ? (
+                      <>
+                        Suggested:{" "}
+                        <span className="text-foreground">{row.suggestedPath}</span>
+                      </>
+                    ) : row.empty ? (
+                      "Skipped empty header"
+                    ) : (
+                      "No clear field match — add manually after apply"
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setReviewOpen(false);
+                setReviewRows([]);
+                setReviewMeta(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={applyReviewSelection}
+              disabled={reviewSelectedCount === 0}
+            >
+              Apply Selected Headers
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {bulkOpen ? (
         <div className="space-y-2 rounded-md border border-border/60 p-2">

@@ -67,6 +67,7 @@ const {
   listGa4Properties,
   listGmailLabels,
   listSheetTabs,
+  fetchSheetHeaders,
   listGscMcpTools,
   executeGscMcpTool,
   gscMcpIntentHints,
@@ -155,6 +156,7 @@ router.get("/google-oauth/gsc-sites", listGscSites);
 router.get("/google-oauth/ga4-properties", listGa4Properties);
 router.get("/google-oauth/gmail-labels", listGmailLabels);
 router.get("/google-oauth/sheet-tabs", listSheetTabs);
+router.get("/google-oauth/sheet-headers", fetchSheetHeaders);
 router.get("/plugins/gsc-mcp/tools", listGscMcpTools);
 router.post("/plugins/gsc-mcp/execute", executeGscMcpTool);
 router.post("/plugins/gsc-mcp/intent", gscMcpIntentHints);

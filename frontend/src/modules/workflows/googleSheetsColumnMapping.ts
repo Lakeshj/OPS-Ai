@@ -226,3 +226,99 @@ export function mappingsFromHeaders(headers: string[]): SheetsColumnMapping[] {
     staticValue: "",
   }));
 }
+
+export type FetchedHeaderReviewRow = {
+  index: number;
+  columnLetter: string;
+  /** Exact sheet header text (preserve as written). */
+  header: string;
+  trimmed: string;
+  empty: boolean;
+  duplicate: boolean;
+  alreadyMapped: boolean;
+  selected: boolean;
+  suggestedPath: string | null;
+  existingPath?: string;
+  existingSource?: SheetsMappingSource | string;
+};
+
+/** Build review rows from a header-only Sheets fetch (M13.2.10). */
+export function buildFetchedHeaderReview(args: {
+  headers: Array<{ index: number; columnLetter: string; header: string }>;
+  existingMappings: SheetsColumnMapping[];
+  suggest: (header: string) => string | null;
+}): FetchedHeaderReviewRow[] {
+  const existingByKey = new Map<string, SheetsColumnMapping>();
+  for (const m of args.existingMappings || []) {
+    const key = normalizeHeaderKey(m.header);
+    if (!key || existingByKey.has(key)) continue;
+    existingByKey.set(key, m);
+  }
+
+  const counts = new Map<string, number>();
+  const trimmedList = (args.headers || []).map((h) =>
+    String(h.header ?? "").trim()
+  );
+  for (const t of trimmedList) {
+    if (!t) continue;
+    const key = normalizeHeaderKey(t);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+
+  return (args.headers || []).map((h, i) => {
+    const raw = h.header == null ? "" : String(h.header);
+    const trimmed = raw.trim();
+    const key = normalizeHeaderKey(trimmed);
+    const empty = !trimmed;
+    const duplicate = Boolean(key && (counts.get(key) || 0) > 1);
+    const existing = key ? existingByKey.get(key) : undefined;
+    const suggested =
+      !empty && !duplicate ? args.suggest(trimmed) : null;
+    return {
+      index: h.index,
+      columnLetter: h.columnLetter,
+      header: raw,
+      trimmed,
+      empty,
+      duplicate,
+      alreadyMapped: Boolean(existing),
+      selected: !empty && !duplicate,
+      suggestedPath: suggested,
+      existingPath: existing?.path,
+      existingSource: existing?.source,
+    };
+  });
+}
+
+/**
+ * Merge selected review rows into mappings without duplicating headers or
+ * overwriting existing expression/static/date config.
+ */
+export function applyFetchedHeaderSelections(
+  existing: SheetsColumnMapping[],
+  rows: FetchedHeaderReviewRow[]
+): SheetsColumnMapping[] {
+  const next = [...(existing || [])];
+  const present = new Set(
+    next.map((m) => normalizeHeaderKey(m.header)).filter(Boolean)
+  );
+
+  for (const row of rows) {
+    if (!row.selected || row.empty) continue;
+    if (row.duplicate) continue;
+    const key = normalizeHeaderKey(row.trimmed);
+    if (!key || present.has(key)) continue;
+    present.add(key);
+    next.push({
+      header: row.trimmed,
+      source: row.suggestedPath ? "field" : "blank",
+      path: row.suggestedPath || "",
+      expression: "",
+      staticValue: "",
+      valueFormat: "original",
+      datePattern: "YYYY-MM-DD",
+      timezone: "",
+    });
+  }
+  return next;
+}
