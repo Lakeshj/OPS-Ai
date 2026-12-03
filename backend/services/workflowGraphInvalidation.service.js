@@ -10,6 +10,11 @@ const UI_ONLY_DATA_KEYS = new Set([
   "runStatus",
   "runPreview",
   "label",
+  "cacheDirty",
+  "needsNaming",
+  "selected",
+  "dragging",
+  "resizing",
 ]);
 
 const buildGraph = (definition) => {

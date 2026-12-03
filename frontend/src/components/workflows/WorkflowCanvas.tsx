@@ -126,6 +126,39 @@ const UI_ONLY_DATA_KEYS = new Set([
   "needsNaming",
 ]);
 
+/** Nodes reachable via main/execution edges from any trigger (excludes disconnected). */
+function executionReachableNodeIds(
+  definition: WorkflowDefinition | null | undefined
+): Set<string> {
+  const nodes = definition?.nodes || [];
+  const nodeRefs = (definition?.nodes || []).map((n) => ({
+    id: n.id,
+    type: n.type || n.data?.nodeType || null,
+  }));
+  const edges = (definition?.edges || []).filter(
+    (e) => !isAuxiliaryEdge(e, nodeRefs)
+  );
+  const outgoing = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (!edge?.source || !edge?.target) continue;
+    if (!outgoing.has(edge.source)) outgoing.set(edge.source, []);
+    outgoing.get(edge.source)!.push(edge.target);
+  }
+  const reachable = new Set<string>();
+  const stack: string[] = [];
+  for (const node of nodes) {
+    const type = (node.type || node.data?.nodeType) as WorkflowNodeType;
+    if (type && isTriggerNode(type)) stack.push(node.id);
+  }
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (reachable.has(id)) continue;
+    reachable.add(id);
+    for (const next of outgoing.get(id) || []) stack.push(next);
+  }
+  return reachable;
+}
+
 const AUTOSAVE_MS = 800;
 
 /** Stable snapshot of what gets persisted, ignoring canvas-only flags. */
@@ -400,6 +433,7 @@ type Props = {
   saving?: boolean;
   running?: boolean;
   latestRun?: WorkflowRun | null;
+  onLatestRunChange?: (run: WorkflowRun | null) => void;
   errorRouting?: WorkflowErrorRouting | null;
   workspaceId?: string;
   workflowId?: string;
@@ -1011,6 +1045,7 @@ const toFlowNodes = (
     latestRun?.status === "running" ||
     latestRun?.status === "queued" ||
     latestRun?.status === "waiting";
+  const onPath = executionReachableNodeIds(definition);
   return (definition.nodes || []).map((n, index) => {
     const step = stepByNode.get(n.id);
     const stepStatus = step?.status ? String(step.status) : "";
@@ -1023,11 +1058,11 @@ const toFlowNodes = (
     const rawData = (n.data || {}) as WorkflowNodeData;
     const normalizedData =
       n.type === "switch" ? normalizeSwitchRules(rawData, n.id) : rawData;
-    // While the workflow is executing, nodes not yet started show as pending
-    // so the canvas doesn't look frozen with only the top-right "Running" pill.
+    // While executing, only connected path nodes show pending — disconnected
+    // nodes must remain unexecuted (M13.2.9).
     const runStatus =
       stepStatus ||
-      (runActive && !stepStatus ? "pending" : undefined);
+      (runActive && !stepStatus && onPath.has(n.id) ? "pending" : undefined);
     return {
       id: n.id,
       type: n.type,
@@ -1185,6 +1220,7 @@ function WorkflowCanvasInner({
   saving,
   running,
   latestRun,
+  onLatestRunChange,
   errorRouting = null,
   workspaceId,
   workflowId,
@@ -1390,15 +1426,33 @@ function WorkflowCanvasInner({
     const stepByNode = new Map(
       (latestRun?.steps || []).map((s) => [s.nodeId, s])
     );
-    setNodes((prev) =>
-      prev.map((n) => {
+    const edgeSnapshot = edges.map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      sourceHandle: e.sourceHandle,
+      targetHandle: e.targetHandle,
+    }));
+    setNodes((prev) => {
+      const onPath = executionReachableNodeIds({
+        version: 1,
+        nodes: prev.map((n) => ({
+          id: n.id,
+          type: (n.type || "ai") as WorkflowNodeType,
+          position: n.position,
+          data: (n.data || {}) as WorkflowNodeData,
+        })),
+        edges: edgeSnapshot,
+      });
+      return prev.map((n) => {
         const step = stepByNode.get(n.id);
         if (!step) {
           return {
             ...n,
             data: {
               ...n.data,
-              runStatus: runActive ? "pending" : undefined,
+              runStatus:
+                runActive && onPath.has(n.id) ? "pending" : undefined,
               runPreview: undefined,
             },
           };
@@ -1417,9 +1471,9 @@ function WorkflowCanvasInner({
             runPreview: preview ? preview.slice(0, 120) : undefined,
           },
         };
-      })
-    );
-  }, [latestRun, running, setNodes]);
+      });
+    });
+  }, [latestRun, running, setNodes, edges]);
 
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedId) || null,
@@ -1804,15 +1858,59 @@ function WorkflowCanvasInner({
       );
       try {
         const def = buildDefinition();
+        const idempotencyKey =
+          typeof crypto !== "undefined" && "randomUUID" in crypto
+            ? crypto.randomUUID()
+            : `canvas-step-${Date.now()}`;
         const res = await workflowsApi.executeNodeStep(workflowId, nodeId, {
           definition: def,
           input: parseRunInput(),
+          idempotencyKey,
         });
+        if (res.async && res.run?.id) {
+          onLatestRunChange?.(res.run);
+          let finalRun = res.run;
+          for (let i = 0; i < 900; i += 1) {
+            finalRun = await workflowsApi.getRun(workflowId, res.run.id);
+            onLatestRunChange?.(finalRun);
+            if (
+              ["succeeded", "failed", "cancelled", "succeeded_with_errors"].includes(
+                String(finalRun.status || "")
+              )
+            ) {
+              break;
+            }
+            await new Promise((r) => setTimeout(r, i < 10 ? 400 : 1000));
+          }
+          try {
+            const synced = await workflowsApi.syncEditorSessionFromRun(
+              workflowId,
+              finalRun.id
+            );
+            if (synced?.session) applyEditorSession(synced.session);
+          } catch {
+            if (res.session) applyEditorSession(res.session);
+          }
+          const step = (finalRun.steps || []).find((s) => s.nodeId === nodeId);
+          if (finalRun.status === "failed" || step?.status === "failed") {
+            toast.error(
+              nodeFailureDisplay({
+                error: step?.error || finalRun.error,
+                output: step?.output,
+              }).toast
+            );
+          } else {
+            toast.success("Node executed");
+          }
+          return;
+        }
+
         applyEditorSession(res.session);
-        const result = res.results[nodeId];
+        const results = res.results || {};
+        const result = results[nodeId];
         setNodes((prev) =>
           prev.map((n) => {
-            const r = res.results[n.id];
+            const r = results[n.id];
             if (!r) return n;
             const preview =
               r.status === "failed"
@@ -1848,7 +1946,16 @@ function WorkflowCanvasInner({
         setExecutingNode(null);
       }
     },
-    [workflowId, parseRunInput, setNodes, buildDefinition, nodes, edges, applyEditorSession]
+    [
+      workflowId,
+      parseRunInput,
+      setNodes,
+      buildDefinition,
+      nodes,
+      edges,
+      applyEditorSession,
+      onLatestRunChange,
+    ]
   );
 
   const toggleDisableNode = useCallback(
@@ -3447,6 +3554,7 @@ function WorkflowCanvasInner({
         editorSession={editorSession}
         onEditorSessionChange={setEditorSession}
         latestRun={latestRun}
+        onLatestRunChange={onLatestRunChange}
         errorRouting={errorRouting}
         onTogglePin={togglePin}
         workflowStatus={workflowStatus}

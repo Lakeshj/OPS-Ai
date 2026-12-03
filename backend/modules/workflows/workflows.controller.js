@@ -69,10 +69,17 @@ const remove = asyncHandler(async (req, res) => {
 });
 
 const startRun = asyncHandler(async (req, res) => {
+  const idempotencyKey =
+    req.get("Idempotency-Key") ||
+    req.get("X-Idempotency-Key") ||
+    (typeof req.body?.idempotencyKey === "string"
+      ? req.body.idempotencyKey
+      : null);
   const run = await workflowsService.startRun(
     req.params.id,
     req.body?.input ?? {},
-    req.user
+    req.user,
+    idempotencyKey ? String(idempotencyKey).slice(0, 190) : null
   );
   res.status(201).json(run);
 });

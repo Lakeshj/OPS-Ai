@@ -74,7 +74,7 @@ const asMappings = (raw: unknown): SheetsColumnMapping[] => {
         expression: String(r.expression || ""),
         staticValue: r.staticValue == null ? "" : String(r.staticValue),
         valueFormat,
-        datePattern: String(r.datePattern || r.dateFormat || "DD/MM/YYYY"),
+        datePattern: String(r.datePattern || r.dateFormat || "YYYY-MM-DD"),
         timezone: String(r.timezone || r.timeZone || ""),
       };
     });
@@ -496,7 +496,7 @@ export function GoogleSheetsColumnMappingField({
                 {String(row.valueFormat || "original") !== "original" ? (
                   <>
                     <Select
-                      value={String(row.datePattern || "DD/MM/YYYY")}
+                      value={String(row.datePattern || "YYYY-MM-DD")}
                       onValueChange={(v) =>
                         updateRow(index, { datePattern: v })
                       }

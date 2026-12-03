@@ -847,6 +847,20 @@ const executeRun = async (runId, options = {}) => {
     { version: 1, nodes: [], edges: [] }
   );
   const input = parseJson(run.input_json, {});
+
+  // M13.2.9 — editor Run Step / Run to Node / Execute Previous enqueue onto the
+  // same workflow_jobs worker so Cloudflare/nginx cannot 524 the HTTP request.
+  if (input?.source === "editor_partial") {
+    return executeEditorPartialRun(runId, {
+      definition,
+      input,
+      workspaceId: run.workspace_id,
+      workflowId: run.workflow_id,
+      userId: run.created_by || null,
+      jobId: options.jobId || null,
+    });
+  }
+
   const graph = buildGraph(definition);
   const loopCheck = validateLoopRuntime(graph);
   if (!loopCheck.ok) {
@@ -1833,6 +1847,188 @@ const executeRun = async (runId, options = {}) => {
         // reconcile recovers
       }
     }
+    throw err;
+  }
+};
+
+/**
+ * M13.2.9 — Worker entry for editor partial runs (Run Step / Run to / Previous).
+ * Reuses executePartial + persists workflow_run_steps so the editor can poll
+ * getRun and syncEditorSessionFromRun like a full Execute.
+ */
+const executeEditorPartialRun = async (runId, opts = {}) => {
+  const definition = opts.definition || { version: 1, nodes: [], edges: [] };
+  const input = opts.input && typeof opts.input === "object" ? opts.input : {};
+  const mode = String(input.mode || "step");
+  const targetNodeId = String(input.targetNodeId || "").trim();
+  if (!targetNodeId) {
+    throw new Error("editor_partial run missing targetNodeId");
+  }
+
+  await pool.execute(
+    `UPDATE workflow_runs
+     SET status = 'running',
+         started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+         error = NULL,
+         waiting_node_id = NULL,
+         waiting_reason = NULL,
+         resume_at = NULL
+     WHERE id = ? AND status IN ('queued', 'running')`,
+    [runId]
+  );
+
+  const snap =
+    input.editorSessionSnapshot && typeof input.editorSessionSnapshot === "object"
+      ? input.editorSessionSnapshot
+      : {};
+  const session = {
+    nodeResults:
+      snap.nodeResults && typeof snap.nodeResults === "object"
+        ? snap.nodeResults
+        : {},
+    dirtyNodes:
+      snap.dirtyNodes && typeof snap.dirtyNodes === "object"
+        ? snap.dirtyNodes
+        : {},
+  };
+
+  try {
+    const partial = await executePartial({
+      definition,
+      input: input.editorInput && typeof input.editorInput === "object"
+        ? input.editorInput
+        : {},
+      targetNodeId,
+      mode: mode === "upstream" || mode === "run-to" ? mode : "step",
+      session,
+      workspaceId: opts.workspaceId || null,
+      workflowId: opts.workflowId || null,
+      userId: opts.userId || null,
+      runId,
+    });
+
+    let anyFailed = false;
+    let finalOutput = null;
+    const results = partial.results || {};
+    for (const [nodeId, result] of Object.entries(results)) {
+      if (!result || result.cached) {
+        // Still persist cached hits so OUTPUT hydration has a step row.
+      }
+      const status =
+        result?.status === "failed"
+          ? "failed"
+          : result?.status === "skipped"
+            ? "skipped"
+            : "succeeded";
+      if (status === "failed") anyFailed = true;
+      const node = (definition.nodes || []).find((n) => n.id === nodeId);
+      const nodeType = node?.type || node?.data?.nodeType || "unknown";
+      const output =
+        result?.output !== undefined
+          ? attachCanonicalItemsToOutput(
+              result.output,
+              Array.isArray(result.items) ? result.items : undefined
+            )
+          : Array.isArray(result?.items)
+            ? { items: result.items }
+            : null;
+      if (nodeId === targetNodeId) finalOutput = output;
+      const stepId = uuidv4();
+      await pool.execute(
+        `INSERT INTO workflow_run_steps
+          (id, run_id, node_id, execution_index, node_type, status,
+           output_json, error, started_at, finished_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        [
+          stepId,
+          runId,
+          nodeId,
+          result?.executionIndex ?? 0,
+          nodeType,
+          status,
+          output != null ? JSON.stringify(output) : null,
+          result?.error
+            ? typeof result.error === "string"
+              ? result.error
+              : JSON.stringify(result.error)
+            : null,
+        ]
+      );
+    }
+
+    const terminal = anyFailed ? "failed" : "succeeded";
+    const errorMsg = anyFailed
+      ? String(
+          results[targetNodeId]?.error?.message ||
+            results[targetNodeId]?.error ||
+            "Editor partial run failed"
+        ).slice(0, 1900)
+      : null;
+
+    await pool.execute(
+      `UPDATE workflow_runs
+       SET status = ?,
+           output_json = ?,
+           error = ?,
+           finished_at = CURRENT_TIMESTAMP,
+           waiting_node_id = NULL,
+           waiting_reason = NULL,
+           resume_at = NULL
+       WHERE id = ? AND status = 'running'`,
+      [
+        terminal,
+        finalOutput != null ? JSON.stringify(finalOutput) : null,
+        errorMsg,
+        runId,
+      ]
+    );
+
+    // Best-effort: seed in-memory editor session on this process (FE also syncs).
+    if (opts.workflowId && opts.userId && terminal === "succeeded") {
+      try {
+        const editorSession = require("./workflowEditorSession.service");
+        const [stepRows] = await pool.execute(
+          `SELECT * FROM workflow_run_steps WHERE run_id = ?`,
+          [runId]
+        );
+        const runLike = {
+          id: runId,
+          status: terminal,
+          steps: stepRows.map((row) => ({
+            nodeId: row.node_id,
+            status: row.status,
+            output: parseJson(row.output_json, null),
+            error: row.error || null,
+            executionIndex: row.execution_index ?? 0,
+            finishedAt: row.finished_at,
+            startedAt: row.started_at,
+          })),
+        };
+        editorSession.seedFromRun(
+          opts.workflowId,
+          opts.userId,
+          definition,
+          runLike
+        );
+      } catch {
+        /* FE sync-editor-session recovers */
+      }
+    }
+
+    return { status: terminal, output: finalOutput };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await pool.execute(
+      `UPDATE workflow_runs
+       SET status = 'failed',
+           error = ?,
+           finished_at = CURRENT_TIMESTAMP,
+           waiting_node_id = NULL,
+           waiting_reason = NULL,
+           resume_at = NULL
+       WHERE id = ? AND status IN ('queued', 'running')`,
+      [message.slice(0, 1900), runId]
+    );
     throw err;
   }
 };

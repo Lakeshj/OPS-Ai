@@ -105,6 +105,9 @@ function runStepTimestamp(
  * Prefers the freshest successful execution (editor step vs production run).
  * When the editor cache is dirty (config changed), hides prior items so the
  * inspector cannot present stale opportunities as current.
+ *
+ * M13.2.9 — Outputs produced at/after dirty.since are not blanked. This fixes
+ * full-run hydration where dirty flags lag behind a succeeded production run.
  */
 export function resolveLatestNodeResult(options: {
   nodeId: string;
@@ -113,43 +116,78 @@ export function resolveLatestNodeResult(options: {
   dirty?: boolean;
   /** Editor dirty reason. `execution_failed` is the step that just ran, not a stale config. */
   dirtyReason?: string;
+  /** ISO timestamp when the node was marked dirty (from editor session). */
+  dirtySince?: string | null;
 }): WorkflowEditorNodeResult | null {
-  const { nodeId, sessionResult, run, dirty, dirtyReason } = options;
+  const { nodeId, sessionResult, run, dirty, dirtyReason, dirtySince } = options;
   const fromRun = nodeResultFromRunSteps(nodeId, run?.steps);
   const fromSession = sessionResult || null;
+  const dirtySinceMs = timestampMs(dirtySince);
+  const runTs = runStepTimestamp(run, nodeId);
+  const sessionTs = timestampMs(fromSession?.updatedAt);
+
+  const fresherThanDirty = (ts: number) =>
+    ts > 0 && (dirtySinceMs === 0 ? false : ts >= dirtySinceMs);
 
   if (fromRun?.occurrences && fromRun.occurrences.length > 1) {
-    return applyDirtyGate(fromRun, dirty, dirtyReason);
+    return applyDirtyGate(fromRun, dirty, dirtyReason, {
+      suppress: fresherThanDirty(runTs),
+    });
   }
   if (
     fromSession?.occurrences &&
     fromSession.occurrences.length > 1 &&
     !fromRun
   ) {
-    return applyDirtyGate(fromSession, dirty, dirtyReason);
+    return applyDirtyGate(fromSession, dirty, dirtyReason, {
+      suppress: fresherThanDirty(sessionTs),
+    });
   }
-
-  const sessionTs = timestampMs(fromSession?.updatedAt);
-  const runTs = runStepTimestamp(run, nodeId);
 
   let chosen: WorkflowEditorNodeResult | null = null;
+  let chosenTs = 0;
   if (fromSession && fromRun) {
     // Fresher editor step wins over an older production run (and vice versa).
-    chosen = sessionTs >= runTs ? fromSession : fromRun;
-  } else {
-    chosen = fromSession || fromRun || null;
+    if (sessionTs >= runTs) {
+      chosen = fromSession;
+      chosenTs = sessionTs;
+    } else {
+      chosen = fromRun;
+      chosenTs = runTs;
+    }
+  } else if (fromSession) {
+    chosen = fromSession;
+    chosenTs = sessionTs;
+  } else if (fromRun) {
+    chosen = fromRun;
+    chosenTs = runTs;
   }
 
-  return applyDirtyGate(chosen, dirty, dirtyReason);
+  // When dirty.since is missing, still trust a succeeded production step over a
+  // stale dirty flag (full Execute used to blank node OUTPUT until re-run).
+  const suppress =
+    fresherThanDirty(chosenTs) ||
+    (Boolean(dirty) &&
+      chosen === fromRun &&
+      Boolean(fromRun) &&
+      dirtySinceMs === 0 &&
+      runTs > 0);
+
+  return applyDirtyGate(chosen, dirty, dirtyReason, { suppress });
 }
 
 function applyDirtyGate(
   result: WorkflowEditorNodeResult | null,
   dirty?: boolean,
-  dirtyReason?: string
+  dirtyReason?: string,
+  options?: { suppress?: boolean }
 ): WorkflowEditorNodeResult | null {
   if (!result) return null;
-  if (!dirty) return result;
+  if (!dirty || options?.suppress) {
+    return options?.suppress && dirty
+      ? { ...result, cacheState: "clean" }
+      : result;
+  }
   // A failed step is the current output. Config edits use a different dirty reason
   // and still hide the previous result.
   if (dirtyReason === "execution_failed" && result.status === "failed") {
@@ -227,6 +265,7 @@ export function buildResolvedStepMaps(options: {
       run,
       dirty,
       dirtyReason: dirtyEntry?.reason,
+      dirtySince: dirtyEntry?.since || null,
     });
 
     const pinnedNode = definitionNodes?.find((n) => n.id === nodeId);
@@ -246,10 +285,11 @@ export function buildResolvedStepMaps(options: {
       continue;
     }
 
-    if (!resolved || dirty) {
+    const effectivelyDirty = resolved?.cacheState === "dirty";
+    if (!resolved || effectivelyDirty) {
       diagnostics[nodeId] = {
         source: "none",
-        dirty,
+        dirty: Boolean(effectivelyDirty || dirty),
         itemCount: 0,
       };
       continue;

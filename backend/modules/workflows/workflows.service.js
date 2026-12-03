@@ -1157,11 +1157,45 @@ const {
   markNodesDirty,
 } = require("../../services/workflowGraphInvalidation.service");
 
-const executeNodeStep = async (workflowId, nodeId, body, authUser) => {
+/**
+ * M13.2.9 — Enqueue editor partial work on workflow_jobs (same worker as Execute).
+ * Returns promptly with { async:true, run } so proxies cannot 524 mid-Actor.
+ * Idempotency-Key / body.idempotencyKey recovers after browser HTTP timeout.
+ */
+const enqueueEditorPartialRun = async (
+  workflowId,
+  nodeId,
+  body,
+  authUser,
+  mode
+) => {
   const workflow = await getById(workflowId, authUser);
   const definition = body?.definition || workflow.definition;
   const input = body?.input ?? {};
   const userId = authUser.userId;
+
+  const {
+    assertMigrationRunnable,
+  } = require("../../services/n8nWorkflowImport.service");
+  try {
+    assertMigrationRunnable(definition || emptyDefinition());
+  } catch (err) {
+    const appErr = new AppError(
+      err.message,
+      err.statusCode || 400,
+      err.code || "MIGRATION_RUNTIME_BLOCKED"
+    );
+    if (err.details) appErr.details = err.details;
+    throw appErr;
+  }
+
+  const {
+    assertWorkflowPreflight,
+  } = require("../../services/workflowPreflight.service");
+  assertWorkflowPreflight(definition || emptyDefinition(), {
+    mode: mode === "run-to" ? "run-to" : mode === "upstream" ? "full" : "step",
+    targetNodeId: nodeId,
+  });
 
   editorSession.setSessionInput(workflowId, userId, input);
   const session = editorSession.prepareSessionForDefinition(
@@ -1170,82 +1204,210 @@ const executeNodeStep = async (workflowId, nodeId, body, authUser) => {
     definition
   );
 
-  const partial = await executePartial({
-    definition,
-    input,
-    targetNodeId: nodeId,
-    mode: "step",
-    session,
-    workspaceId: workflow.workspaceId || workflow.workspace_id || null,
-    workflowId,
-    userId,
-  });
-
-  for (const [id, result] of Object.entries(partial.results)) {
-    if (!result.cached) {
-      editorSession.setNodeResult(workflowId, userId, id, result, definition);
+  const idempotencyKey = body?.idempotencyKey
+    ? String(body.idempotencyKey).slice(0, 190)
+    : null;
+  if (idempotencyKey) {
+    const [existing] = await pool.execute(
+      `SELECT id FROM workflow_runs WHERE workflow_id = ? AND idempotency_key = ?`,
+      [workflowId, idempotencyKey]
+    );
+    if (existing.length > 0) {
+      const run = await getRunById(existing[0].id, authUser, { workflowId });
+      return {
+        async: true,
+        recovered: true,
+        targetNodeId: nodeId,
+        mode,
+        run,
+        session: editorSession.formatSession(session),
+      };
     }
   }
 
-  const graph = buildGraph(definition);
-  const updatedSession = editorSession.getSession(workflowId, userId);
-  propagateDownstreamDirty(updatedSession, graph, nodeId, "re_executed", {
-    stopAtPinned: false,
-  });
-
-  return {
-    ...partial,
-    session: editorSession.formatSession(
-      editorSession.getSession(workflowId, userId)
-    ),
+  const runId = uuidv4();
+  const jobId = uuidv4();
+  const runInput = {
+    source: "editor_partial",
+    mode,
+    targetNodeId: nodeId,
+    editorInput: input,
+    editorSessionSnapshot: {
+      nodeResults: session.nodeResults || {},
+      dirtyNodes: session.dirtyNodes || {},
+    },
   };
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.execute(
+      `INSERT INTO workflow_runs
+        (id, workflow_id, workflow_name_snapshot, error_workflow_id_snapshot,
+         status, idempotency_key, input_json, definition_snapshot_json, created_by)
+       VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
+      [
+        runId,
+        workflowId,
+        workflow.name || null,
+        null,
+        idempotencyKey,
+        JSON.stringify(runInput),
+        JSON.stringify(definition || emptyDefinition()),
+        userId,
+      ]
+    );
+    await connection.execute(
+      `INSERT INTO workflow_jobs (id, run_id, status, available_at)
+       VALUES (?, ?, 'queued', CURRENT_TIMESTAMP)`,
+      [jobId, runId]
+    );
+    await connection.commit();
+  } catch (err) {
+    await connection.rollback();
+    if (idempotencyKey && err?.code === "ER_DUP_ENTRY") {
+      const [existing] = await pool.execute(
+        `SELECT id FROM workflow_runs WHERE workflow_id = ? AND idempotency_key = ?`,
+        [workflowId, idempotencyKey]
+      );
+      if (existing.length > 0) {
+        const run = await getRunById(existing[0].id, authUser, { workflowId });
+        return {
+          async: true,
+          recovered: true,
+          targetNodeId: nodeId,
+          mode,
+          run,
+          session: editorSession.formatSession(session),
+        };
+      }
+    }
+    throw err;
+  } finally {
+    connection.release();
+  }
+
+  const run = await getRunById(runId, authUser, { workflowId });
+  return {
+    async: true,
+    recovered: false,
+    targetNodeId: nodeId,
+    mode,
+    run,
+    session: editorSession.formatSession(session),
+  };
+};
+
+const executeNodeStep = async (workflowId, nodeId, body, authUser) => {
+  // Sync escape hatch for unit tests / local tooling only.
+  if (body?.sync === true) {
+    const workflow = await getById(workflowId, authUser);
+    const definition = body?.definition || workflow.definition;
+    const input = body?.input ?? {};
+    const userId = authUser.userId;
+
+    editorSession.setSessionInput(workflowId, userId, input);
+    const session = editorSession.prepareSessionForDefinition(
+      workflowId,
+      userId,
+      definition
+    );
+
+    const partial = await executePartial({
+      definition,
+      input,
+      targetNodeId: nodeId,
+      mode: "step",
+      session,
+      workspaceId: workflow.workspaceId || workflow.workspace_id || null,
+      workflowId,
+      userId,
+    });
+
+    for (const [id, result] of Object.entries(partial.results)) {
+      if (!result.cached) {
+        editorSession.setNodeResult(workflowId, userId, id, result, definition);
+      }
+    }
+
+    const graph = buildGraph(definition);
+    const updatedSession = editorSession.getSession(workflowId, userId);
+    propagateDownstreamDirty(updatedSession, graph, nodeId, "re_executed", {
+      stopAtPinned: false,
+    });
+
+    return {
+      ...partial,
+      async: false,
+      session: editorSession.formatSession(
+        editorSession.getSession(workflowId, userId)
+      ),
+    };
+  }
+
+  return enqueueEditorPartialRun(workflowId, nodeId, body, authUser, "step");
 };
 
 const runToNode = async (workflowId, nodeId, body, authUser) => {
-  const workflow = await getById(workflowId, authUser);
-  const definition = body?.definition || workflow.definition;
-  const input = body?.input ?? {};
-  const userId = authUser.userId;
+  if (body?.sync === true) {
+    const workflow = await getById(workflowId, authUser);
+    const definition = body?.definition || workflow.definition;
+    const input = body?.input ?? {};
+    const userId = authUser.userId;
 
-  editorSession.setSessionInput(workflowId, userId, input);
-  const session = editorSession.prepareSessionForDefinition(
-    workflowId,
-    userId,
-    definition
-  );
+    editorSession.setSessionInput(workflowId, userId, input);
+    const session = editorSession.prepareSessionForDefinition(
+      workflowId,
+      userId,
+      definition
+    );
 
-  const partial = await executePartial({
-    definition,
-    input,
-    targetNodeId: nodeId,
-    mode: "run-to",
-    session,
-    workspaceId: workflow.workspaceId || workflow.workspace_id || null,
-    workflowId,
-    userId,
-  });
+    const partial = await executePartial({
+      definition,
+      input,
+      targetNodeId: nodeId,
+      mode: "run-to",
+      session,
+      workspaceId: workflow.workspaceId || workflow.workspace_id || null,
+      workflowId,
+      userId,
+    });
 
-  for (const [id, result] of Object.entries(partial.results)) {
-    if (!result.cached) {
-      editorSession.setNodeResult(workflowId, userId, id, result, definition);
+    for (const [id, result] of Object.entries(partial.results)) {
+      if (!result.cached) {
+        editorSession.setNodeResult(workflowId, userId, id, result, definition);
+      }
     }
+
+    const graph = buildGraph(definition);
+    const updatedSession = editorSession.getSession(workflowId, userId);
+    propagateDownstreamDirty(updatedSession, graph, nodeId, "re_executed", {
+      stopAtPinned: false,
+    });
+
+    return {
+      ...partial,
+      async: false,
+      session: editorSession.formatSession(
+        editorSession.getSession(workflowId, userId)
+      ),
+    };
   }
 
-  const graph = buildGraph(definition);
-  const updatedSession = editorSession.getSession(workflowId, userId);
-  propagateDownstreamDirty(updatedSession, graph, nodeId, "re_executed", {
-    stopAtPinned: false,
-  });
-
-  return {
-    ...partial,
-    session: editorSession.formatSession(
-      editorSession.getSession(workflowId, userId)
-    ),
-  };
+  return enqueueEditorPartialRun(workflowId, nodeId, body, authUser, "run-to");
 };
 
 const executePrevious = async (workflowId, nodeId, body, authUser) => {
+  if (body?.sync !== true) {
+    return enqueueEditorPartialRun(
+      workflowId,
+      nodeId,
+      body,
+      authUser,
+      "upstream"
+    );
+  }
+
   const workflow = await getById(workflowId, authUser);
   const definition = body?.definition || workflow.definition;
   const input = body?.input ?? {};

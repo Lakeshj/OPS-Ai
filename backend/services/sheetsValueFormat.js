@@ -38,9 +38,11 @@ const normalizeValueFormat = (raw) => {
 };
 
 const normalizeDatePattern = (raw) => {
-  const p = String(raw || "DD/MM/YYYY").trim().toUpperCase();
+  // M13.2.9 — business default is ISO calendar date (YYYY-MM-DD).
+  // Explicit saved patterns (including DD/MM/YYYY) are preserved.
+  const p = String(raw || "YYYY-MM-DD").trim().toUpperCase();
   if (p === "DD MMM YYYY") return "DD MMM YYYY";
-  return DATE_PATTERNS.has(p) ? p : "DD/MM/YYYY";
+  return DATE_PATTERNS.has(p) ? p : "YYYY-MM-DD";
 };
 
 /**
@@ -157,7 +159,7 @@ const formatMappedValue = (
   raw,
   {
     valueFormat = "original",
-    datePattern = "DD/MM/YYYY",
+    datePattern = "YYYY-MM-DD",
     timezone = "UTC",
     preferSheetsSerial = true,
   } = {}

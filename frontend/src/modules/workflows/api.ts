@@ -35,8 +35,28 @@ export const workflowsApi = {
 
   remove: (id: string) => apiClient.delete<{ success: boolean }>(`/workflows/${id}`),
 
-  startRun: (id: string, input?: Record<string, unknown>) =>
-    apiClient.post<WorkflowRun>(`/workflows/${id}/runs`, { input: input ?? {} }),
+  startRun: (
+    id: string,
+    input?: Record<string, unknown>,
+    options?: { idempotencyKey?: string }
+  ) =>
+    apiClient.post<WorkflowRun>(
+      `/workflows/${id}/runs`,
+      {
+        input: input ?? {},
+        ...(options?.idempotencyKey
+          ? { idempotencyKey: options.idempotencyKey }
+          : {}),
+      },
+      options?.idempotencyKey
+        ? {
+            headers: {
+              "Idempotency-Key": options.idempotencyKey,
+              "X-Idempotency-Key": options.idempotencyKey,
+            },
+          }
+        : undefined
+    ),
 
   /** Editor test for webhook workflows (returns run + simulated HTTP response). */
   testWebhook: (id: string, body?: Record<string, unknown>) =>
@@ -118,11 +138,17 @@ export const workflowsApi = {
     payload: {
       definition?: import("./types").WorkflowDefinition;
       input?: Record<string, unknown>;
+      idempotencyKey?: string;
+      sync?: boolean;
     }
   ) =>
     apiClient.post<{
+      async?: boolean;
+      recovered?: boolean;
       targetNodeId: string;
-      results: Record<string, import("./types").WorkflowEditorNodeResult>;
+      mode?: string;
+      run?: import("./types").WorkflowRun;
+      results?: Record<string, import("./types").WorkflowEditorNodeResult>;
       session: import("./types").WorkflowEditorSession;
       inputItems?: unknown[];
     }>(`/workflows/${workflowId}/nodes/${nodeId}/execute`, payload),
@@ -133,11 +159,17 @@ export const workflowsApi = {
     payload: {
       definition?: import("./types").WorkflowDefinition;
       input?: Record<string, unknown>;
+      idempotencyKey?: string;
+      sync?: boolean;
     }
   ) =>
     apiClient.post<{
+      async?: boolean;
+      recovered?: boolean;
       targetNodeId: string;
-      results: Record<string, import("./types").WorkflowEditorNodeResult>;
+      mode?: string;
+      run?: import("./types").WorkflowRun;
+      results?: Record<string, import("./types").WorkflowEditorNodeResult>;
       session: import("./types").WorkflowEditorSession;
     }>(`/workflows/${workflowId}/nodes/${nodeId}/run-to`, payload),
 
@@ -167,11 +199,17 @@ export const workflowsApi = {
     payload: {
       definition?: import("./types").WorkflowDefinition;
       input?: Record<string, unknown>;
+      idempotencyKey?: string;
+      sync?: boolean;
     }
   ) =>
     apiClient.post<{
+      async?: boolean;
+      recovered?: boolean;
       targetNodeId: string;
-      results: Record<string, import("./types").WorkflowEditorNodeResult>;
+      mode?: string;
+      run?: import("./types").WorkflowRun;
+      results?: Record<string, import("./types").WorkflowEditorNodeResult>;
       session: import("./types").WorkflowEditorSession;
       inputItems?: unknown[];
     }>(`/workflows/${workflowId}/nodes/${nodeId}/execute-previous`, payload),

@@ -403,7 +403,25 @@ export default function WorkflowEditorPage({
         return;
       }
 
-      const run = await workflowsApi.startRun(workflow.id, input);
+      const idempotencyKey =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `run-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      let run;
+      try {
+        run = await workflowsApi.startRun(workflow.id, input, {
+          idempotencyKey,
+        });
+      } catch (startErr) {
+        // Proxy may time out after accept — recover the same idempotent run.
+        try {
+          run = await workflowsApi.startRun(workflow.id, input, {
+            idempotencyKey,
+          });
+        } catch {
+          throw startErr;
+        }
+      }
       setLatestRun(run);
       const params = new URLSearchParams(searchParams.toString());
       params.set("runId", run.id);
@@ -524,6 +542,7 @@ export default function WorkflowEditorPage({
           saving={saving}
           running={running}
           latestRun={latestRun}
+          onLatestRunChange={setLatestRun}
           viewRunId={runIdParam}
           errorRouting={errorRouting}
           workflowStatus={workflow.status}

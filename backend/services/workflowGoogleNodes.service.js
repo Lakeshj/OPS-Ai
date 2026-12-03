@@ -1644,7 +1644,7 @@ const parseColumnMappings = (raw) => {
       entry.valueFormat || entry.format || "original"
     );
     const datePattern = normalizeDatePattern(
-      entry.datePattern || entry.dateFormat || "DD/MM/YYYY"
+      entry.datePattern || entry.dateFormat || "YYYY-MM-DD"
     );
     const timezone = String(entry.timezone || entry.timeZone || "")
       .trim();
@@ -1763,7 +1763,7 @@ const applyMappingValueFormat = (
   // Formatting is per-mapping only — unrelated lead fields stay untouched.
   const formatted = formatMappedValue(raw, {
     valueFormat,
-    datePattern: mapping?.datePattern || "DD/MM/YYYY",
+    datePattern: mapping?.datePattern || "YYYY-MM-DD",
     timezone: resolveWorkflowTimezone(context, mapping),
     preferSheetsSerial: true,
   });
@@ -1798,7 +1798,7 @@ const collectDateNumberFormats = (mappings, headers, startColIndex = 0) => {
     const vf = normalizeValueFormat(mapping.valueFormat || "original");
     if (vf === "original") return;
     const pattern = patternToSheetsNumberFormat(
-      normalizeDatePattern(mapping.datePattern || "DD/MM/YYYY"),
+      normalizeDatePattern(mapping.datePattern || "YYYY-MM-DD"),
       vf === "date_time"
     );
     out.push({

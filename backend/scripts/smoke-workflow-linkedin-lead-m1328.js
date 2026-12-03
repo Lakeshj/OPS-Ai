@@ -335,8 +335,8 @@ const MANDATORY = {
       timezone: "Asia/Kolkata",
       preferSheetsSerial: true,
     });
-    // 02 Dec 20:30 UTC = 03 Dec 02:00 IST
-    assert.equal(exec.displayText, "03/12/2026");
+    // 02 Dec 20:30 UTC = 03 Dec 02:00 IST — default pattern YYYY-MM-DD (M13.2.9)
+    assert.equal(exec.displayText, "2026-12-03");
     assert.equal(typeof exec.value, "number");
 
     const post = formatMappedValue("2026-11-28T10:00:00.000Z", {
@@ -344,11 +344,17 @@ const MANDATORY = {
       timezone: "Asia/Kolkata",
       preferSheetsSerial: true,
     });
-    assert.equal(post.displayText, "28/11/2026");
+    assert.equal(post.displayText, "2026-11-28");
   });
 
   await check("M1328-11 SocialChamps mandatory mappings (13)", () => {
     assert.equal(SOCIALCHAMPS_MANDATORY_MAPPINGS.length, 13);
+    const dateMaps = SOCIALCHAMPS_MANDATORY_MAPPINGS.filter(
+      (m) => m.valueFormat === "date_only"
+    );
+    for (const m of dateMaps) {
+      assert.equal(m.datePattern, "YYYY-MM-DD", m.header);
+    }
     const headers = SOCIALCHAMPS_MANDATORY_MAPPINGS.map((m) => m.header);
     for (const h of [
       "Sr. No.",

@@ -88,11 +88,36 @@ type Props = {
   editorSession?: WorkflowEditorSession | null;
   onEditorSessionChange?: (session: WorkflowEditorSession) => void;
   latestRun?: WorkflowRun | null;
+  onLatestRunChange?: (run: WorkflowRun | null) => void;
   errorRouting?: WorkflowErrorRouting | null;
   onTogglePin?: (nodeId: string) => void;
   workflowStatus?: WorkflowStatus;
   onExecuteWorkflow?: () => void;
 };
+
+const TERMINAL_RUN = new Set([
+  "succeeded",
+  "failed",
+  "cancelled",
+  "succeeded_with_errors",
+]);
+
+async function pollEditorPartialRun(
+  workflowId: string,
+  runId: string,
+  onTick?: (run: WorkflowRun) => void
+): Promise<WorkflowRun> {
+  let last: WorkflowRun | null = null;
+  for (let i = 0; i < 900; i += 1) {
+    const run = await workflowsApi.getRun(workflowId, runId);
+    last = run;
+    onTick?.(run);
+    if (TERMINAL_RUN.has(String(run.status || ""))) return run;
+    await new Promise((r) => setTimeout(r, i < 10 ? 400 : 1000));
+  }
+  if (!last) throw new Error("Timed out waiting for editor run");
+  return last;
+}
 
 function parseRunInput(raw: string): Record<string, unknown> {
   const trimmed = raw.trim();
@@ -124,6 +149,7 @@ export function WorkflowNodeDialog({
   editorSession,
   onEditorSessionChange,
   latestRun,
+  onLatestRunChange,
   errorRouting = null,
   onTogglePin,
   workflowStatus,
@@ -202,6 +228,7 @@ export function WorkflowNodeDialog({
       run: latestRun,
       dirty,
       dirtyReason: dirtyEntry?.reason,
+      dirtySince: dirtyEntry?.since || null,
     });
   }, [selectedId, editorSession, latestRun]);
 
@@ -513,9 +540,13 @@ export function WorkflowNodeDialog({
       }
     }
     setExecuting(true);
+    const idempotencyKey =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `editor-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     try {
       const input = parseRunInput(runInput);
-      const payload = { definition, input };
+      const payload = { definition, input, idempotencyKey };
       let res;
       if (mode === "run-to") {
         res = await workflowsApi.runToNode(workflowId, selectedId, payload);
@@ -524,8 +555,55 @@ export function WorkflowNodeDialog({
       } else {
         res = await workflowsApi.executeNodeStep(workflowId, selectedId, payload);
       }
+
+      if (res.async && res.run?.id) {
+        onLatestRunChange?.(res.run);
+        if (res.recovered) {
+          toast.message("Recovered existing editor run…");
+        } else {
+          toast.message(
+            mode === "run-to"
+              ? "Running chain…"
+              : mode === "upstream"
+                ? "Running upstream…"
+                : "Running step…"
+          );
+        }
+        const finalRun = await pollEditorPartialRun(
+          workflowId,
+          res.run.id,
+          (tick) => onLatestRunChange?.(tick)
+        );
+        onLatestRunChange?.(finalRun);
+        try {
+          const synced = await workflowsApi.syncEditorSessionFromRun(
+            workflowId,
+            finalRun.id
+          );
+          if (synced?.session) onEditorSessionChange?.(synced.session);
+        } catch {
+          if (res.session) onEditorSessionChange?.(res.session);
+        }
+        const step = (finalRun.steps || []).find((s) => s.nodeId === selectedId);
+        if (mode === "upstream") {
+          toast.success("Upstream steps executed");
+        } else if (finalRun.status === "failed" || step?.status === "failed") {
+          toast.error(
+            nodeFailureDisplay({
+              error: step?.error || finalRun.error,
+              output: step?.output,
+            }).toast
+          );
+        } else {
+          toast.success(
+            mode === "run-to" ? "Ran chain to this node" : "Node executed"
+          );
+        }
+        return;
+      }
+
       onEditorSessionChange?.(res.session);
-      const result = res.results[selectedId];
+      const result = res.results?.[selectedId];
       if (mode === "upstream") {
         toast.success("Upstream steps executed");
       } else if (result?.status === "failed") {
@@ -536,6 +614,50 @@ export function WorkflowNodeDialog({
         );
       }
     } catch (err) {
+      // Browser/proxy timeout after enqueue — recover by idempotency key reuse.
+      try {
+        const recoverPayload = {
+          definition,
+          input: parseRunInput(runInput),
+          idempotencyKey,
+        };
+        const recovered =
+          mode === "run-to"
+            ? await workflowsApi.runToNode(
+                workflowId,
+                selectedId,
+                recoverPayload
+              )
+            : mode === "upstream"
+              ? await workflowsApi.executePrevious(
+                  workflowId,
+                  selectedId,
+                  recoverPayload
+                )
+              : await workflowsApi.executeNodeStep(
+                  workflowId,
+                  selectedId,
+                  recoverPayload
+                );
+        if (recovered.async && recovered.run?.id) {
+          onLatestRunChange?.(recovered.run);
+          const finalRun = await pollEditorPartialRun(
+            workflowId,
+            recovered.run.id,
+            (tick) => onLatestRunChange?.(tick)
+          );
+          onLatestRunChange?.(finalRun);
+          const synced = await workflowsApi.syncEditorSessionFromRun(
+            workflowId,
+            finalRun.id
+          );
+          if (synced?.session) onEditorSessionChange?.(synced.session);
+          toast.message("Recovered editor run after timeout");
+          return;
+        }
+      } catch {
+        /* fall through to original error */
+      }
       const mapped = parseAiErrorFromUnknown(err);
       toast.error(mapped.message || (err instanceof Error ? err.message : "Execution failed"));
     } finally {
