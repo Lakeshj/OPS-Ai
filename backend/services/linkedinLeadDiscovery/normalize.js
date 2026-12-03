@@ -7,6 +7,7 @@
 
 const {
   matchKeywordsInText,
+  matchMasterPhrases,
   resolveMatchedCategoryIds,
 } = require("./keywordEngine");
 const { CATEGORY_BY_ID } = require("./keywordLibrary");
@@ -298,6 +299,13 @@ const normalizeLeadItem = (raw, context = {}) => {
     Array.isArray(raw.matchedKeywords) && raw.matchedKeywords.length
       ? raw.matchedKeywords.map(String)
       : matchKeywordsInText(content || "", queries);
+  const matchedPhrases =
+    Array.isArray(raw.matchedPhrases) && raw.matchedPhrases.length
+      ? raw.matchedPhrases
+      : matchMasterPhrases(content || "", {
+          categoryIds: context.categoryIds,
+          phrases: matchedKeywords,
+        });
   const matchedCategoryIds = resolveMatchedCategoryIds(
     content || "",
     matchedKeywords,
@@ -315,6 +323,10 @@ const normalizeLeadItem = (raw, context = {}) => {
   const matchedIntentIds = Array.isArray(raw.matchedIntentIds)
     ? raw.matchedIntentIds.map(String)
     : [];
+  const executionDate =
+    asString(raw.executionDate) ||
+    asString(context.executionDate) ||
+    null;
 
   const authorObj =
     raw.author && typeof raw.author === "object" ? raw.author : null;
@@ -404,6 +416,7 @@ const normalizeLeadItem = (raw, context = {}) => {
           ? true
           : false,
     matchedKeywords,
+    matchedPhrases,
     matchedCategoryIds,
     matchedCategories,
     matchedIntentIds,
@@ -414,10 +427,17 @@ const normalizeLeadItem = (raw, context = {}) => {
     engagement: hasEngagement ? engagement : null,
     dataProvider: provider,
     collectedAt,
+    executionDate,
+    leadId: asString(raw.leadId) || null,
+    serialNo:
+      raw.serialNo != null && Number.isFinite(Number(raw.serialNo))
+        ? Number(raw.serialNo)
+        : null,
     candidateOpportunity:
       raw.candidateOpportunity === false ? false : true,
     // Preserve discovery qualification; default false when unset.
     qualifiedLead: raw.qualifiedLead === true,
+    reviewFlag: asString(raw.reviewFlag) || null,
     sourceAdapter: asString(raw._sourceAdapter) || null,
     _meta: {
       provider: "linkedin_lead_discovery",
@@ -430,6 +450,7 @@ const normalizeLeadItem = (raw, context = {}) => {
         publishedAt == null ? false : raw.publishedAtVerified === true,
       sourceAdapter: asString(raw._sourceAdapter) || null,
       sourcePlatform: SOURCE_PLATFORM,
+      executionDate,
     },
   };
 };

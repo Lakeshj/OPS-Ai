@@ -217,6 +217,16 @@ export const LINKEDIN_LEAD_ITEM_FIELDS = [
     optional: true,
   },
   {
+    path: "executionDate",
+    label: "Execution Date",
+    type: "string",
+    group: "Provenance",
+    optional: true,
+    aliases: ["Execution Date", "executionDate"],
+    description:
+      "Actual workflow execution start timestamp. Map with date_only + Asia/Kolkata for SocialChamps.",
+  },
+  {
     path: "matchedKeywords",
     label: "Matched Keywords",
     type: "array",
@@ -224,10 +234,44 @@ export const LINKEDIN_LEAD_ITEM_FIELDS = [
     optional: true,
   },
   {
+    path: "matchedPhrases",
+    label: "Phrases",
+    type: "array",
+    group: "Opportunity",
+    optional: true,
+    aliases: ["Phrases", "matchedPhrases"],
+    description:
+      "Actual master phrases matched in the post content (not every submitted search query).",
+  },
+  {
     path: "matchedIntentIds",
     label: "Matched Intents",
     type: "array",
     group: "Opportunity",
+    optional: true,
+  },
+  {
+    path: "leadId",
+    label: "Unique ID",
+    type: "string",
+    group: "Identity",
+    optional: true,
+    aliases: ["Unique ID", "leadId"],
+    description: "Persistent workspace-scoped lead identifier.",
+  },
+  {
+    path: "serialNo",
+    label: "Sr. No.",
+    type: "number",
+    group: "Identity",
+    optional: true,
+    aliases: ["Sr. No.", "Serial Number", "serialNo"],
+  },
+  {
+    path: "reviewFlag",
+    label: "Review Flag",
+    type: "string",
+    group: "Status",
     optional: true,
   },
   {

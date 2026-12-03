@@ -5,7 +5,11 @@
 
 const AppError = require("../utils/AppError");
 const { getPublicLibrary } = require("./linkedinLeadDiscovery/keywordLibrary");
-const { buildSearchQueries } = require("./linkedinLeadDiscovery/keywordEngine");
+const {
+  buildSearchQueries,
+  buildPhraseCoverage,
+} = require("./linkedinLeadDiscovery/keywordEngine");
+const { assignLeadIdentities } = require("./leadRegistry/assign");
 const {
   PROVIDERS,
   normalizeProviderId,
@@ -65,14 +69,30 @@ const sanitizeLinkedInLeadDiscoveryNodeData = (data) => {
       ? Math.min(Math.max(Math.floor(n), 1), 100)
       : 25;
   }
+  if (next.leadLimitMode != null) {
+    const m = String(next.leadLimitMode).trim().toLowerCase();
+    next.leadLimitMode =
+      m === "per_category" || m === "per-category" || m === "percategory"
+        ? "per_category"
+        : "total";
+  }
   if (Array.isArray(next.categoryIds)) {
     next.categoryIds = next.categoryIds.map(String);
   }
   if (Array.isArray(next.intentIds)) {
     next.intentIds = next.intentIds.map(String);
   }
-  if (Array.isArray(next.customKeywords)) {
-    next.customKeywords = next.customKeywords.map((k) => String(k).trim()).filter(Boolean);
+  {
+    const { parseKeywordList } = require("./linkedinLeadDiscovery/keywordList");
+    if (next.customKeywords != null) {
+      next.customKeywords = parseKeywordList(next.customKeywords);
+    }
+    if (next.additionalKeywords != null) {
+      next.additionalKeywords = parseKeywordList(next.additionalKeywords);
+    }
+    if (next.excludeKeywords != null) {
+      next.excludeKeywords = parseKeywordList(next.excludeKeywords);
+    }
   }
   if (next.postUrl != null) next.postUrl = String(next.postUrl).trim();
   if (next.postId != null) next.postId = String(next.postId).trim();
@@ -115,6 +135,19 @@ const sanitizeLinkedInLeadDiscoveryNodeData = (data) => {
   }
   if (op === "discover_by_category") {
     // keep categoryIds
+  }
+  if (next.qualificationMode != null) {
+    const q = String(next.qualificationMode).trim().toLowerCase();
+    next.qualificationMode =
+      q === "candidates" || q === "broader" || q === "candidate"
+        ? "candidates"
+        : q === "qualified" || q === "buyers" || q === "strict"
+          ? "qualified"
+          : q || null;
+  }
+  if (next.dedupePolicy != null) {
+    const d = String(next.dedupePolicy).trim().toLowerCase();
+    next.dedupePolicy = d === "company" ? "company" : "post";
   }
   if (normalizeProviderId(next.dataProvider) !== "apify") {
     delete next.apifyBillingMode;
@@ -349,10 +382,17 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
       fetchImpl: context?.apifyFetchImpl || context?.fetchImpl,
       ...nativeSpec,
     });
-    return wrapResult(result, {
+    return await wrapResult(result, {
       operation,
       providerId,
       queries: [],
+      executionDate:
+        context?.run?.startedAt ||
+        context?.executionStartedAt ||
+        (context?.now instanceof Date
+          ? context.now.toISOString()
+          : context?.now) ||
+        new Date().toISOString(),
     });
   }
 
@@ -365,6 +405,9 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
     intentExpansion: data.intentExpansion === true,
     intentIds: data.intentIds,
     maxQueries: data.maxQueries || 500,
+    leadLimitMode: data.leadLimitMode || "total",
+    maxLeads: data.maxResults || 25,
+    balanceCategories: true,
   });
 
   if (!queryPlan.queries.length) {
@@ -376,14 +419,30 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
     );
   }
 
+  const executionDate =
+    context?.run?.startedAt ||
+    context?.executionStartedAt ||
+    (context?.now instanceof Date
+      ? context.now.toISOString()
+      : context?.now) ||
+    new Date().toISOString();
+
+  const effectiveMaxOutput =
+    queryPlan.leadLimit?.effectiveMaxOutput || data.maxResults || 25;
+
   const result = await provider.search({
     operation,
     resource: operation === "search_posts" ? "post" : "lead",
     queries: queryPlan.queries,
+    queryCategoryIds: queryPlan.queryCategoryIds,
     categoryIds: queryPlan.categoryIds || data.categoryIds,
-    maxResults: data.maxResults || 25,
+    maxResults: effectiveMaxOutput,
+    configuredMaxLeads: data.maxResults || 25,
+    leadLimitMode: queryPlan.leadLimit?.leadLimitMode || data.leadLimitMode || "total",
+    categorySearchTargets: queryPlan.leadLimit?.categorySearchTargets || {},
     publicationPeriod: data.publicationPeriod || "past-week",
     sortBy: data.sortBy || "recent",
+    qualificationMode: data.qualificationMode,
     live: data.live === true,
     useFixtures,
     inputItems,
@@ -397,7 +456,7 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
     ...nativeSpec,
   });
 
-  return wrapResult(result, {
+  return await wrapResult(result, {
     operation,
     providerId,
     queryPlan,
@@ -405,12 +464,35 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
       excludeKeywords: data.excludeKeywords,
       excludeMatchMode: data.excludeMatchMode || "phrase",
     },
+    executionDate,
+    workspaceId: String(
+      context?.workspaceId || context?.workspace?.id || ""
+    ).trim(),
+    workflowId: String(
+      context?.workflowId || context?.workflow?.id || node?.workflowId || ""
+    ).trim(),
+    dedupePolicy: data.dedupePolicy || "post",
+    companyNewOpportunityMode:
+      data.companyNewOpportunityMode || "flag_review",
+    effectiveMaxOutput,
   });
 };
 
-const wrapResult = (
+const wrapResult = async (
   result,
-  { operation, providerId, queryPlan, queries, excludeFilter } = {}
+  {
+    operation,
+    providerId,
+    queryPlan,
+    queries,
+    excludeFilter,
+    executionDate = null,
+    workspaceId = "",
+    workflowId = "",
+    dedupePolicy = "post",
+    companyNewOpportunityMode = "flag_review",
+    effectiveMaxOutput = null,
+  } = {}
 ) => {
   const rawItems = Array.isArray(result?.items) ? result.items : [];
   let items = rawItems.map((row) =>
@@ -428,7 +510,73 @@ const wrapResult = (
     excludedByKeyword = filtered.excludedCount;
     items = filtered.items;
   }
+
+  // Stamp executionDate (actual run start) — never substitute publishedAt.
+  if (executionDate) {
+    items = items.map((row) => ({
+      ...row,
+      json: {
+        ...(row.json || {}),
+        executionDate,
+        _meta: {
+          ...((row.json && row.json._meta) || {}),
+          executionDate,
+        },
+      },
+    }));
+  }
+
+  let leadRegistryDiag = null;
+  if (workspaceId && isDiscovery) {
+    const assigned = await assignLeadIdentities(
+      items.map((row) => row.json),
+      {
+        workspaceId,
+        workflowId,
+        sourcePlatform: "linkedin",
+        dedupePolicy,
+        companyNewOpportunityMode,
+      }
+    );
+    leadRegistryDiag = assigned.diagnostics;
+    items = assigned.items.map((row) => ({ json: row }));
+  }
+
+  const beforeLimit = items.length;
+  const outputCap =
+    effectiveMaxOutput != null && Number.isFinite(Number(effectiveMaxOutput))
+      ? Math.max(1, Number(effectiveMaxOutput))
+      : null;
+  let limitReached = false;
+  if (outputCap != null && items.length > outputCap) {
+    items = items.slice(0, outputCap);
+    limitReached = true;
+  }
+
   const plan = queryPlan || null;
+  const phraseCoverage =
+    isDiscovery && plan
+      ? buildPhraseCoverage({
+          categoryIds: plan.categoryIds,
+          submittedQueries: plan.queries,
+          originalKeywords: plan.originalKeywords,
+          truncated: plan.truncated,
+        })
+      : null;
+  const leadLimitDiag = {
+    ...(plan?.leadLimit || {}),
+    ...(result?.providerMeta?.leadLimit || {}),
+    effectiveMaxOutput: outputCap,
+    beforeLimitCount: beforeLimit,
+    finalLeadCount: items.length,
+    limitReached,
+    stopReason: limitReached
+      ? "max_leads_reached"
+      : result?.providerMeta?.stopReason ||
+        (items.length < (outputCap || Infinity)
+          ? "insufficient_qualified_or_budget"
+          : "completed"),
+  };
   const providerMeta = {
     ...(result?.providerMeta && typeof result.providerMeta === "object"
       ? result.providerMeta
@@ -436,7 +584,15 @@ const wrapResult = (
     ...(excludedByKeyword
       ? { excludedByKeyword, excludeKeywords: excludeFilter?.excludeKeywords || [] }
       : {}),
+    ...(phraseCoverage ? { phraseCoverage } : {}),
+    ...(leadRegistryDiag ? { leadRegistry: leadRegistryDiag } : {}),
+    leadLimit: leadLimitDiag,
   };
+  const qualifiedCount = items.filter((r) => r.json?.qualifiedLead === true)
+    .length;
+  const candidateCount = items.filter(
+    (r) => r.json?.candidateOpportunity === true
+  ).length;
   return {
     items,
     output: {
@@ -449,12 +605,18 @@ const wrapResult = (
       expandedKeywordCount: plan?.expandedKeywords?.length ?? null,
       additionalKeywordCount: plan?.additionalKeywordCount ?? null,
       truncatedQueries: Boolean(plan?.truncated),
+      phraseCoverage,
+      leadLimit: leadLimitDiag,
+      qualifiedLeadCount: qualifiedCount,
+      candidateOpportunityCount: candidateCount,
+      leadRegistry: leadRegistryDiag,
       excludedByKeyword,
       paging: result?.paging || null,
       providerMeta,
       coverage: result?.providerMeta?.coverage || null,
-      candidateNote:
-        "Results are candidate opportunities from public posts — not automatically qualified leads.",
+      candidateNote: phraseCoverage?.fullCoverage
+        ? "All selected mandatory phrases were submitted to the provider."
+        : "Results are candidate opportunities from public posts — not automatically qualified leads. Phrase coverage may be partial when query limits truncate the plan.",
     },
   };
 };
@@ -469,6 +631,7 @@ const getLinkedInLeadDiscoveryCatalog = () => {
   const {
     SHEETS_COMPAT_PATHS,
     LEGACY_COMPAT_PATHS,
+    SOCIALCHAMPS_MANDATORY_MAPPINGS,
     SOURCE_PLATFORM,
   } = require("./linkedinLeadDiscovery/outputContract");
   return {
@@ -477,6 +640,7 @@ const getLinkedInLeadDiscoveryCatalog = () => {
     library: getPublicLibrary(),
     itemOutputPaths: [...SHEETS_COMPAT_PATHS, ...LEGACY_COMPAT_PATHS],
     sheetsCompatPaths: [...SHEETS_COMPAT_PATHS],
+    socialChampsMandatoryMappings: [...SOCIALCHAMPS_MANDATORY_MAPPINGS],
     sourcePlatform: SOURCE_PLATFORM,
     nativeStatus,
     nativeSources: [

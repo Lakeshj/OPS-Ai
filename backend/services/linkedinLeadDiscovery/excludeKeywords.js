@@ -1,7 +1,9 @@
 /**
- * Local include/exclude matching for LinkedIn discovery (M10.3.14).
+ * Local include/exclude matching for LinkedIn discovery (M10.3.14 / M13.2.8A).
  * Exclusion is applied to returned posts — never as extra billable searches.
  */
+
+const { parseKeywordList } = require("./keywordList");
 
 const normalizeText = (value) =>
   String(value || "")
@@ -10,17 +12,6 @@ const normalizeText = (value) =>
     .replace(/[^\p{L}\p{N}\s]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
-
-const parseKeywordList = (raw) => {
-  if (Array.isArray(raw)) {
-    return raw.map((s) => String(s || "").trim()).filter(Boolean);
-  }
-  if (raw == null || raw === "") return [];
-  return String(raw)
-    .split(/\n|,/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-};
 
 const itemHaystack = (row) => {
   const json =
@@ -36,6 +27,11 @@ const itemHaystack = (row) => {
       author.headline,
       author.company,
       Array.isArray(json.matchedKeywords) ? json.matchedKeywords.join(" ") : "",
+      Array.isArray(json.matchedPhrases)
+        ? json.matchedPhrases
+            .map((p) => (typeof p === "string" ? p : p?.phrase || ""))
+            .join(" ")
+        : "",
     ]
       .filter(Boolean)
       .join(" ")

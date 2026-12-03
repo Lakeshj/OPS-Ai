@@ -31,18 +31,59 @@ const LEGACY_COMPAT_PATHS = Object.freeze([
   "sourcePostId",
   "dataProvider",
   "collectedAt",
+  "executionDate",
   "matchedKeywords",
+  "matchedPhrases",
   "matchedIntentIds",
   "engagement.likes",
   "engagement.comments",
   "engagement.reposts",
   "candidateOpportunity",
   "qualifiedLead",
+  "leadId",
+  "serialNo",
+  "reviewFlag",
   "sourceAdapter",
+]);
+
+/** Recommended SocialChamps mandatory spreadsheet field mappings (display only). */
+const SOCIALCHAMPS_MANDATORY_MAPPINGS = Object.freeze([
+  { header: "Sr. No.", path: "serialNo", valueFormat: "original", treatAsText: true },
+  { header: "Unique ID", path: "leadId", valueFormat: "original", treatAsText: true },
+  {
+    header: "Execution Date",
+    path: "executionDate",
+    valueFormat: "date_only",
+    timezone: "Asia/Kolkata",
+  },
+  {
+    header: "Post Date",
+    path: "publishedAt",
+    valueFormat: "date_only",
+    timezone: "Asia/Kolkata",
+  },
+  { header: "LinkedIn URL", path: "sourcePostUrl", valueFormat: "original" },
+  { header: "Description", path: "content", valueFormat: "original" },
+  { header: "Company Name", path: "author.company", valueFormat: "original" },
+  {
+    header: "Personal LinkedIn Designation",
+    path: "author.headline",
+    valueFormat: "original",
+  },
+  { header: "Company Website", path: "company.website", valueFormat: "original" },
+  { header: "Email", path: "contact.workEmail", valueFormat: "original" },
+  { header: "Contact Number", path: "contact.phone", valueFormat: "original" },
+  {
+    header: "Segmentation / Industry",
+    path: "company.industry",
+    valueFormat: "original",
+  },
+  { header: "Phrases", path: "matchedPhrases", valueFormat: "original" },
 ]);
 
 module.exports = {
   SHEETS_COMPAT_PATHS,
   LEGACY_COMPAT_PATHS,
+  SOCIALCHAMPS_MANDATORY_MAPPINGS,
   SOURCE_PLATFORM: "linkedin",
 };

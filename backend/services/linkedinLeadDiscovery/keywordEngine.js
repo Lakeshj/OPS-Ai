@@ -9,12 +9,116 @@ const {
   INTENT_VARIATIONS,
   SERVICE_CATEGORIES,
 } = require("./keywordLibrary");
+const { parseKeywordList } = require("./keywordList");
 
 const normalizeKey = (value) =>
   String(value || "")
     .trim()
     .replace(/\s+/g, " ")
     .toLowerCase();
+
+const normalizeLeadLimitMode = (mode) => {
+  const raw = String(mode || "")
+    .trim()
+    .toLowerCase();
+  if (raw === "per_category" || raw === "per-category" || raw === "percategory") {
+    return "per_category";
+  }
+  return "total";
+};
+
+/**
+ * Deterministic per-category targets for Max Leads.
+ * total → split max across categories (remainder to earliest ids).
+ * per_category → each category gets maxLeads.
+ */
+const allocateCategoryTargets = ({
+  maxLeads = 25,
+  categoryIds = [],
+  leadLimitMode = "total",
+} = {}) => {
+  const mode = normalizeLeadLimitMode(leadLimitMode);
+  const max = Math.min(Math.max(Number(maxLeads) || 25, 1), 500);
+  const ids = (Array.isArray(categoryIds) ? categoryIds : []).filter((id) =>
+    CATEGORY_BY_ID[id]
+  );
+  const n = ids.length || 1;
+  /** @type {Record<string, number>} */
+  const targets = {};
+  if (!ids.length) {
+    return {
+      leadLimitMode: mode,
+      configuredMaxLeads: max,
+      selectedCategoryCount: 0,
+      categorySearchTargets: targets,
+      effectiveMaxOutput: max,
+      potentialMaxOutput: max,
+      completeCategoryCoverage: false,
+    };
+  }
+  if (mode === "per_category") {
+    for (const id of ids) targets[id] = max;
+    const potential = max * n;
+    return {
+      leadLimitMode: mode,
+      configuredMaxLeads: max,
+      selectedCategoryCount: n,
+      categorySearchTargets: targets,
+      effectiveMaxOutput: Math.min(potential, 500),
+      potentialMaxOutput: potential,
+      completeCategoryCoverage: true,
+    };
+  }
+  // total — fair split
+  const base = Math.floor(max / n);
+  let rem = max % n;
+  if (base === 0) {
+    // Fewer leads than categories — first `max` categories get 1.
+    for (let i = 0; i < ids.length; i += 1) {
+      targets[ids[i]] = i < max ? 1 : 0;
+    }
+  } else {
+    for (const id of ids) {
+      targets[id] = base + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem -= 1;
+    }
+  }
+  return {
+    leadLimitMode: mode,
+    configuredMaxLeads: max,
+    selectedCategoryCount: n,
+    categorySearchTargets: targets,
+    effectiveMaxOutput: max,
+    potentialMaxOutput: max,
+    completeCategoryCoverage: base > 0 || max >= n,
+  };
+};
+
+/**
+ * Round-robin interleave of per-category query lists so later categories
+ * are not starved by early Actor batch budgets.
+ */
+const interleaveByCategory = (lists) => {
+  const queues = (Array.isArray(lists) ? lists : [])
+    .map((entry) => ({
+      categoryId: entry.categoryId || null,
+      queries: [...(entry.queries || [])],
+    }))
+    .filter((q) => q.queries.length);
+  const out = [];
+  const ownership = [];
+  let remaining = queues.reduce((sum, q) => sum + q.queries.length, 0);
+  while (remaining > 0) {
+    for (const q of queues) {
+      if (!q.queries.length) continue;
+      const next = q.queries.shift();
+      out.push(next);
+      ownership.push(q.categoryId);
+      remaining -= 1;
+    }
+  }
+  return { queries: out, queryCategoryIds: ownership };
+};
 
 const uniquePreserveOrder = (values) => {
   const seen = new Set();
@@ -96,12 +200,17 @@ const buildSearchQueries = ({
   intentExpansion,
   intentIds,
   maxQueries = 500,
+  leadLimitMode = "total",
+  maxLeads = null,
+  balanceCategories = true,
 } = {}) => {
   const selectedCategoryIds = resolveCategoryIds(categoryIds);
   const intents = resolveIntentIds(intentIds, intentExpansion === true);
   const originals = [];
   const expanded = [];
   const matchedCategories = [];
+  /** @type {Array<{categoryId: string|null, queries: string[]}>} */
+  const perCategoryLists = [];
 
   if (mode === "category" || mode === "discover_by_category") {
     for (const id of selectedCategoryIds) {
@@ -113,6 +222,7 @@ const buildSearchQueries = ({
         ? override.map(String)
         : [...cat.keywords];
       originals.push(...baseKeywords);
+      const catQueries = [...baseKeywords];
       if (intents.length) {
         for (const stem of cat.serviceStems) {
           for (const intentId of intents) {
@@ -126,18 +236,18 @@ const buildSearchQueries = ({
                 categoryId: id,
                 stem,
               });
+              catQueries.push(q);
             }
           }
         }
       }
+      perCategoryLists.push({
+        categoryId: id,
+        queries: uniquePreserveOrder(catQueries),
+      });
     }
   } else if (mode === "custom" || mode === "discover_by_custom_keywords") {
-    const customs = Array.isArray(customKeywords)
-      ? customKeywords
-      : String(customKeywords || "")
-          .split(/\n|,/)
-          .map((s) => s.trim())
-          .filter(Boolean);
+    const customs = parseKeywordList(customKeywords);
     originals.push(...customs);
     if (intents.length) {
       for (const stem of customs) {
@@ -152,44 +262,82 @@ const buildSearchQueries = ({
       }
     }
   } else if (mode === "search_posts") {
-    const keywords = Array.isArray(customKeywords)
-      ? customKeywords
-      : String(customKeywords || "")
-          .split(/\n|,/)
-          .map((s) => s.trim())
-          .filter(Boolean);
+    const keywords = parseKeywordList(customKeywords);
     originals.push(...keywords);
   }
 
-  if (Array.isArray(additionalKeywords)) {
-    originals.push(...additionalKeywords.map(String));
-  } else if (additionalKeywords) {
-    originals.push(
-      ...String(additionalKeywords)
-        .split(/\n|,/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-    );
+  const additionalParsed = parseKeywordList(additionalKeywords);
+  originals.push(...additionalParsed);
+  if (additionalParsed.length && perCategoryLists.length) {
+    // Spread additional keywords across category lists (first list) without replacing masters.
+    perCategoryLists[0].queries = uniquePreserveOrder([
+      ...perCategoryLists[0].queries,
+      ...additionalParsed,
+    ]);
+  } else if (additionalParsed.length) {
+    perCategoryLists.push({
+      categoryId: null,
+      queries: [...additionalParsed],
+    });
   }
 
-  const additionalCount = Array.isArray(additionalKeywords)
-    ? additionalKeywords.map(String).filter(Boolean).length
-    : additionalKeywords
-      ? String(additionalKeywords)
-          .split(/\n|,/)
-          .map((s) => s.trim())
-          .filter(Boolean).length
-      : 0;
+  const additionalCount = additionalParsed.length;
   const originalQueries = uniquePreserveOrder(originals);
   const expandedQueries = uniquePreserveOrder(expanded.map((e) => e.query));
   // Prefer originals first, then expansions not already covered.
-  const combined = uniquePreserveOrder([...originalQueries, ...expandedQueries]);
+  const combinedFlat = uniquePreserveOrder([
+    ...originalQueries,
+    ...expandedQueries,
+  ]);
   const ceiling = Math.min(
     Math.max(Number(maxQueries) || 500, 1),
     2000
   );
-  const truncated = combined.length > ceiling;
-  const queries = truncated ? combined.slice(0, ceiling) : combined;
+
+  let queries;
+  let queryCategoryIds = [];
+  let truncated = false;
+  if (
+    balanceCategories &&
+    perCategoryLists.length > 1 &&
+    (mode === "category" || mode === "discover_by_category")
+  ) {
+    const interleaved = interleaveByCategory(perCategoryLists);
+    truncated = interleaved.queries.length > ceiling;
+    queries = truncated
+      ? interleaved.queries.slice(0, ceiling)
+      : interleaved.queries;
+    queryCategoryIds = truncated
+      ? interleaved.queryCategoryIds.slice(0, ceiling)
+      : interleaved.queryCategoryIds;
+    // Deduplicate while preserving first-seen interleaved order.
+    const seen = new Set();
+    const dedupedQ = [];
+    const dedupedC = [];
+    for (let i = 0; i < queries.length; i += 1) {
+      const key = normalizeKey(queries[i]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      dedupedQ.push(queries[i]);
+      dedupedC.push(queryCategoryIds[i] || null);
+    }
+    queries = dedupedQ;
+    queryCategoryIds = dedupedC;
+    if (queries.length > ceiling) {
+      truncated = true;
+      queries = queries.slice(0, ceiling);
+      queryCategoryIds = queryCategoryIds.slice(0, ceiling);
+    }
+  } else {
+    truncated = combinedFlat.length > ceiling;
+    queries = truncated ? combinedFlat.slice(0, ceiling) : combinedFlat;
+  }
+
+  const limitPlan = allocateCategoryTargets({
+    maxLeads: maxLeads != null ? maxLeads : 25,
+    categoryIds: matchedCategories,
+    leadLimitMode,
+  });
 
   return {
     categoryIds: matchedCategories,
@@ -199,10 +347,13 @@ const buildSearchQueries = ({
       (q) => !originalQueries.some((o) => normalizeKey(o) === normalizeKey(q))
     ),
     queries,
+    queryCategoryIds,
     queryCount: queries.length,
     truncated,
     maxQueries: ceiling,
     additionalKeywordCount: additionalCount,
+    additionalKeywords: additionalParsed,
+    leadLimit: limitPlan,
   };
 };
 
@@ -210,6 +361,139 @@ const matchKeywordsInText = (text, queries) => {
   const hay = normalizeKey(text);
   if (!hay) return [];
   return (queries || []).filter((q) => hay.includes(normalizeKey(q)));
+};
+
+/** Controlled grammatical variants for strict master phrases (articles only). */
+const phraseVariants = (phrase) => {
+  const base = String(phrase || "").trim().replace(/\s+/g, " ");
+  if (!base) return [];
+  const out = new Set([base]);
+  // "Looking for a X" ↔ "Looking for X"
+  out.add(base.replace(/\blooking for an?\s+/i, "Looking for "));
+  out.add(base.replace(/\blooking for\s+/i, "Looking for a "));
+  out.add(base.replace(/\bneed an?\s+/i, "Need "));
+  out.add(base.replace(/\bneed\s+/i, "Need a "));
+  out.add(base.replace(/\bseeking an?\s+/i, "Seeking "));
+  // Normalize punctuation variants
+  out.add(base.replace(/[’']/g, "'"));
+  out.add(base.replace(/[–—]/g, "-"));
+  return [...out].map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean);
+};
+
+const findPhraseInText = (hay, phrase) => {
+  for (const variant of phraseVariants(phrase)) {
+    const needle = normalizeKey(variant);
+    if (!needle || needle.length < 6) continue;
+    const idx = hay.indexOf(needle);
+    if (idx >= 0) {
+      const matchType =
+        normalizeKey(phrase) === needle ? "exact" : "article_variation";
+      return {
+        matchedText: hay.slice(idx, idx + needle.length),
+        matchType,
+      };
+    }
+  }
+  return null;
+};
+
+/**
+ * Match registered master phrases against post content.
+ * Never fabricates matches. Standalone intent words are insufficient.
+ */
+const matchMasterPhrases = (
+  text,
+  { categoryIds, phrases } = {}
+) => {
+  const hay = normalizeKey(text);
+  if (!hay) return [];
+  const cats =
+    Array.isArray(categoryIds) && categoryIds.length
+      ? SERVICE_CATEGORIES.filter((c) => categoryIds.includes(c.id))
+      : SERVICE_CATEGORIES;
+  const extra = Array.isArray(phrases)
+    ? phrases.map(String).filter(Boolean)
+    : [];
+  const hits = [];
+  const seen = new Set();
+
+  const pushHit = (phrase, categoryId, categoryLabel, hit) => {
+    const key = `${categoryId || ""}::${normalizeKey(phrase)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    hits.push({
+      phrase,
+      matchedText: hit.matchedText,
+      categoryId: categoryId || null,
+      categoryLabel: categoryLabel || null,
+      matchType: hit.matchType,
+      buyerIntentEvidence: true,
+    });
+  };
+
+  for (const cat of cats) {
+    for (const kw of cat.keywords) {
+      const hit = findPhraseInText(hay, kw);
+      if (hit) pushHit(kw, cat.id, cat.label, hit);
+    }
+  }
+  for (const phrase of extra) {
+    const hit = findPhraseInText(hay, phrase);
+    if (hit) pushHit(phrase, null, null, hit);
+  }
+  return hits;
+};
+
+/**
+ * Coverage report for mandatory master phrases vs submitted search queries.
+ */
+const buildPhraseCoverage = ({
+  categoryIds,
+  submittedQueries,
+  originalKeywords,
+  truncated,
+} = {}) => {
+  const selectedIds = resolveCategoryIds(categoryIds);
+  const mandatory = [];
+  for (const id of selectedIds) {
+    const cat = CATEGORY_BY_ID[id];
+    if (!cat) continue;
+    for (const kw of cat.keywords) {
+      mandatory.push({ phrase: kw, categoryId: id });
+    }
+  }
+  // Only queries actually submitted (or scheduled in the truncated plan) count
+  // as searched — originalKeywords may list more than were executed.
+  const submitted = uniquePreserveOrder(
+    (Array.isArray(submittedQueries) && submittedQueries.length
+      ? submittedQueries
+      : Array.isArray(originalKeywords)
+        ? originalKeywords
+        : []
+    ).map(String)
+  );
+  const submittedKeys = new Set(submitted.map(normalizeKey));
+  const selected = mandatory.map((m) => m.phrase);
+  const searched = mandatory
+    .filter((m) => submittedKeys.has(normalizeKey(m.phrase)))
+    .map((m) => m.phrase);
+  const notSearched = mandatory
+    .filter((m) => !submittedKeys.has(normalizeKey(m.phrase)))
+    .map((m) => m.phrase);
+  return {
+    mandatoryPhraseCount: mandatory.length,
+    selectedPhraseCount: selected.length,
+    searchedPhraseCount: searched.length,
+    notSearchedPhraseCount: notSearched.length,
+    fullCoverage:
+      mandatory.length > 0 &&
+      notSearched.length === 0 &&
+      truncated !== true,
+    truncated: Boolean(truncated),
+    selectedPhrases: selected,
+    searchedPhrases: searched,
+    notSearchedPhrases: notSearched,
+  };
 };
 
 const matchCategoriesForKeywords = (matchedKeywords) => {
@@ -332,6 +616,9 @@ module.exports = {
   resolveCategoryIds,
   resolveIntentIds,
   matchKeywordsInText,
+  matchMasterPhrases,
+  buildPhraseCoverage,
+  phraseVariants,
   matchCategoriesForKeywords,
   matchCategoriesFromContent,
   resolveMatchedCategoryIds,
@@ -339,4 +626,8 @@ module.exports = {
   uniquePreserveOrder,
   normalizeKey,
   applyIntentTemplate,
+  normalizeLeadLimitMode,
+  allocateCategoryTargets,
+  interleaveByCategory,
+  parseKeywordList,
 };

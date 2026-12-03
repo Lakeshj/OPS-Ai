@@ -15,6 +15,7 @@ import { CredentialPicker } from "./CredentialPicker";
 import { workflowCredentialsApi } from "@/modules/workflows/api";
 import type { ParamDescriptor } from "@/modules/workflows/nodeContract";
 import type { WorkflowNodeData } from "@/modules/workflows/types";
+import { parseMultiKeywords } from "@/modules/workflows/parseMultiKeywords";
 
 type Category = {
   id: string;
@@ -1040,17 +1041,33 @@ export function LinkedInLeadDiscoveryFields({
             </div>
             <textarea
               className="mt-1 min-h-[64px] w-full rounded-md border border-input bg-background px-2 py-1.5 text-xs"
-              placeholder="One keyword or phrase per line — extends the selected library"
-              value={(values.additionalKeywords || []).join("\n")}
+              placeholder={
+                "Multiple keywords/phrases — separate with commas, pipes, or new lines\nExample: Looking for marketing agency, Need SEO expert | Marketing partner required"
+              }
+              value={(Array.isArray(values.additionalKeywords)
+                ? values.additionalKeywords
+                : parseMultiKeywords(values.additionalKeywords)
+              ).join("\n")}
               onChange={(e) =>
                 patch({
-                  additionalKeywords: e.target.value
-                    .split("\n")
-                    .map((s) => s.trim())
-                    .filter(Boolean),
+                  additionalKeywords: parseMultiKeywords(e.target.value),
                 })
               }
             />
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Parsed {(Array.isArray(values.additionalKeywords)
+                ? values.additionalKeywords
+                : parseMultiKeywords(values.additionalKeywords)
+              ).length}{" "}
+              additional keyword
+              {(Array.isArray(values.additionalKeywords)
+                ? values.additionalKeywords
+                : parseMultiKeywords(values.additionalKeywords)
+              ).length === 1
+                ? ""
+                : "s"}{" "}
+              (supplements master library; duplicates ignored).
+            </p>
           </div>
           <div>
             <div className="flex items-center justify-between gap-2">
@@ -1069,17 +1086,33 @@ export function LinkedInLeadDiscoveryFields({
             </div>
             <textarea
               className="mt-1 min-h-[64px] w-full rounded-md border border-input bg-background px-2 py-1.5 text-xs"
-              placeholder="One keyword or phrase per line — matching posts are removed"
-              value={(values.excludeKeywords || []).join("\n")}
+              placeholder={
+                "Multiple exclusions — commas, pipes, or new lines\nExample: Hiring employees, Job vacancy | Offering services"
+              }
+              value={(Array.isArray(values.excludeKeywords)
+                ? values.excludeKeywords
+                : parseMultiKeywords(values.excludeKeywords)
+              ).join("\n")}
               onChange={(e) =>
                 patch({
-                  excludeKeywords: e.target.value
-                    .split("\n")
-                    .map((s) => s.trim())
-                    .filter(Boolean),
+                  excludeKeywords: parseMultiKeywords(e.target.value),
                 })
               }
             />
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Parsed {(Array.isArray(values.excludeKeywords)
+                ? values.excludeKeywords
+                : parseMultiKeywords(values.excludeKeywords)
+              ).length}{" "}
+              exclusion
+              {(Array.isArray(values.excludeKeywords)
+                ? values.excludeKeywords
+                : parseMultiKeywords(values.excludeKeywords)
+              ).length === 1
+                ? ""
+                : "s"}{" "}
+              (takes precedence over included/master keywords).
+            </p>
             <div className="mt-1 flex flex-wrap gap-3 text-[10px] text-muted-foreground">
               <label className="flex items-center gap-1">
                 <input
@@ -1211,7 +1244,7 @@ export function LinkedInLeadDiscoveryFields({
             </Select>
           </div>
           <div>
-            <Label className="text-[11px]">Max results</Label>
+            <Label className="text-[11px]">Max leads</Label>
             <Input
               type="number"
               min={1}
@@ -1221,6 +1254,126 @@ export function LinkedInLeadDiscoveryFields({
                 patch({ maxResults: Number(e.target.value) || 25 })
               }
             />
+          </div>
+        </div>
+      ) : null}
+
+      {showSearchFilters &&
+      (operation === "discover_by_category" ||
+        operation === "discover_by_custom_keywords") ? (
+        <div className="grid grid-cols-1 gap-2 rounded-md border border-border/60 bg-muted/20 p-2 sm:grid-cols-2">
+          <div>
+            <Label className="text-[11px]">Lead limit mode</Label>
+            <Select
+              value={String(values.leadLimitMode || "total")}
+              onValueChange={(v) => patch({ leadLimitMode: v })}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="total">
+                  Total across selected categories
+                </SelectItem>
+                <SelectItem value="per_category">
+                  Per selected category
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col justify-center text-[10px] text-muted-foreground">
+            {(() => {
+              const max = Math.min(
+                Math.max(Number(values.maxResults) || 25, 1),
+                100
+              );
+              const cats = Array.isArray(values.categoryIds)
+                ? values.categoryIds.length
+                : 0;
+              const mode = String(values.leadLimitMode || "total");
+              if (operation !== "discover_by_category" || cats < 1) {
+                return (
+                  <span>
+                    Potential final output: up to {max} unique lead
+                    {max === 1 ? "" : "s"}.
+                  </span>
+                );
+              }
+              if (mode === "per_category") {
+                const potential = max * cats;
+                return (
+                  <span>
+                    Potential before global dedupe: up to {potential} (
+                    {max} × {cats} categories). May increase provider requests
+                    and credit use.
+                  </span>
+                );
+              }
+              const per = Math.floor(max / cats);
+              return (
+                <span>
+                  Balanced total: up to {max} unique leads (~{per || "<1"}{" "}
+                  initial target per category across {cats}).
+                </span>
+              );
+            })()}
+          </div>
+        </div>
+      ) : null}
+
+      {showSearchFilters &&
+      (operation === "discover_by_category" ||
+        operation === "discover_by_custom_keywords") ? (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div>
+            <Label className="text-[11px]">Qualification mode</Label>
+            <Select
+              value={String(
+                values.qualificationMode ||
+                  (String(values.sortBy || "recent") === "relevant"
+                    ? "qualified"
+                    : "candidates")
+              )}
+              onValueChange={(v) => patch({ qualificationMode: v })}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="qualified">
+                  Qualified buyers only
+                </SelectItem>
+                <SelectItem value="candidates">
+                  Broader candidates
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Qualified mode excludes agency promos and keeps genuine buyer
+              requirements. Broader mode keeps candidates with
+              qualifiedLead=false.
+            </p>
+          </div>
+          <div>
+            <Label className="text-[11px]">Lead dedupe policy</Label>
+            <Select
+              value={String(values.dedupePolicy || "post")}
+              onValueChange={(v) => patch({ dedupePolicy: v })}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="post">One lead per post</SelectItem>
+                <SelectItem value="company">
+                  One active lead per company
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Company policy reuses Unique ID / Sr. No. for the same verified
+              company and flags genuinely new requirements for review.
+            </p>
           </div>
         </div>
       ) : null}

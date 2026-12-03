@@ -10,6 +10,7 @@ const { getProviderDescriptor } = require("./providerInterface");
 const { normalizeLeadItems } = require("./normalize");
 const {
   matchKeywordsInText,
+  matchMasterPhrases,
   resolveMatchedCategoryIds,
 } = require("./keywordEngine");
 const { chunkQueries, runBatches } = require("./nativeCollection/queryBatcher");
@@ -52,6 +53,13 @@ const enrichMatches = (rows, queries, { categoryIds } = {}) =>
       Array.isArray(row.matchedKeywords) && row.matchedKeywords.length
         ? row.matchedKeywords
         : matchKeywordsInText(row.content || "", queries || []);
+    const matchedPhrases =
+      Array.isArray(row.matchedPhrases) && row.matchedPhrases.length
+        ? row.matchedPhrases
+        : matchMasterPhrases(row.content || "", {
+            categoryIds,
+            phrases: matchedKeywords,
+          });
     const matchedCategoryIds = resolveMatchedCategoryIds(
       row.content || "",
       matchedKeywords,
@@ -63,7 +71,7 @@ const enrichMatches = (rows, queries, { categoryIds } = {}) =>
             : null,
       }
     );
-    return { ...row, matchedKeywords, matchedCategoryIds };
+    return { ...row, matchedKeywords, matchedPhrases, matchedCategoryIds };
   });
 
 const buildActorInputPreview = (spec = {}) => {
@@ -169,7 +177,17 @@ const search = async (spec = {}) => {
     10
   );
   const plan = chunkQueries(queries, batchSize);
-  const maxResults = Math.min(Math.max(Number(spec.maxResults) || 25, 1), 100);
+  // maxResults here is the effective final output target (may be > configured
+  // when leadLimitMode=per_category). Cap raw collection separately.
+  const finalCap = Math.min(Math.max(Number(spec.maxResults) || 25, 1), 500);
+  const configuredMaxLeads = Math.min(
+    Math.max(Number(spec.configuredMaxLeads) || finalCap, 1),
+    100
+  );
+  const leadLimitMode =
+    String(spec.leadLimitMode || "total").toLowerCase() === "per_category"
+      ? "per_category"
+      : "total";
   const applyBuyerFilter = shouldApplyBuyerFilter(spec.operation);
 
   // Free mode: serialize batches and decrement shared maxTotalChargeUsd so
@@ -182,11 +200,20 @@ const search = async (spec = {}) => {
   const minCharge =
     ACTOR_PRICING.events.actorStartUsd + ACTOR_PRICING.events.datasetItemUsd;
 
+  // Over-fetch raw posts modestly so qualification/dedupe can still fill finalCap.
+  // Never treat finalCap as an unlimited provider fetch allowance.
+  const rawBudget = Math.min(
+    Math.max(finalCap * (applyBuyerFilter ? 2 : 1), finalCap),
+    500
+  );
+
   // Distribute per-batch maxItems so early queries cannot alone consume the
-  // global result budget (later keyword batches still execute).
+  // global result budget (later keyword batches still execute). Queries should
+  // already be category-interleaved by the search planner.
   const batchCount = Math.max(1, plan.batchCount || plan.batches.length || 1);
-  const basePerBatch = Math.max(3, Math.ceil(maxResults / batchCount));
-  let remainingItemBudget = maxResults;
+  const basePerBatch = Math.max(2, Math.ceil(rawBudget / batchCount));
+  let remainingItemBudget = rawBudget;
+  let stopReason = "completed";
 
   const batchRun = await runBatches({
     batches: plan.batches,
@@ -194,6 +221,7 @@ const search = async (spec = {}) => {
     signal: spec.signal,
     onBatch: async (batch) => {
       if (remainingChargeUsd != null && remainingChargeUsd < minCharge) {
+        stopReason = "budget_exhausted";
         throw new AppError(
           "Free Apify allowance would be exceeded by additional query batches. Remaining queries were not executed.",
           402,
@@ -201,6 +229,7 @@ const search = async (spec = {}) => {
         );
       }
       if (remainingItemBudget <= 0) {
+        stopReason = "raw_post_budget_reached";
         return {
           queryCount: batch.queries.length,
           rows: [],
@@ -211,8 +240,8 @@ const search = async (spec = {}) => {
         };
       }
       const batchMaxItems = Math.min(
-        maxResults,
-        Math.max(basePerBatch, remainingItemBudget)
+        remainingItemBudget,
+        Math.max(basePerBatch, 1)
       );
       const mapped = buildActorInput({
         ...spec,
@@ -276,12 +305,27 @@ const search = async (spec = {}) => {
     sortBy: spec.sortBy,
     operation: spec.operation,
     categoryIds: spec.categoryIds,
-    maxResults,
+    maxResults: finalCap,
     qualificationMode: spec.qualificationMode,
   });
   const limited = applyBuyerFilter
     ? filtered.rows
-    : deduped.rows.slice(0, maxResults);
+    : deduped.rows.slice(0, finalCap);
+
+  const categoryRawPostCounts = {};
+  const categoryQualifiedCounts = {};
+  for (const row of enriched) {
+    for (const id of row.matchedCategoryIds || []) {
+      categoryRawPostCounts[id] = (categoryRawPostCounts[id] || 0) + 1;
+    }
+  }
+  for (const row of limited) {
+    for (const id of row.matchedCategoryIds || []) {
+      categoryQualifiedCounts[id] =
+        (categoryQualifiedCounts[id] || 0) + 1;
+    }
+  }
+
   const collectedAt = new Date().toISOString();
   const items = normalizeLeadItems(limited, {
     provider: "apify",
@@ -292,6 +336,13 @@ const search = async (spec = {}) => {
     collectedAt,
     fixture: false,
   });
+
+  if (items.length < finalCap && stopReason === "completed") {
+    stopReason =
+      remainingItemBudget <= 0
+        ? "raw_post_budget_reached"
+        : "insufficient_qualified_leads";
+  }
 
   clearUsageCache(spec.credential?.id);
 
@@ -322,7 +373,21 @@ const search = async (spec = {}) => {
         perBatchItemBudget: basePerBatch,
       },
       rawPostsRetrieved: rawRows.length,
+      rawPostsFetched: rawRows.length,
+      qualifiedPosts: limited.length,
       duplicateMerges: deduped.duplicateMerges,
+      stopReason,
+      leadLimit: {
+        leadLimitMode,
+        configuredMaxLeads,
+        effectiveMaxOutput: finalCap,
+        categorySearchTargets: spec.categorySearchTargets || {},
+        categoryRawPostCounts,
+        categoryQualifiedCounts,
+        rawPostsFetched: rawRows.length,
+        qualifiedPosts: limited.length,
+        rawFetchBudget: rawBudget,
+      },
       relevance: applyBuyerFilter
         ? {
             ...filtered.diagnostics,

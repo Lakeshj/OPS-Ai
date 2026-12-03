@@ -113,12 +113,39 @@ function formatOneOpportunity(
   const headline = clean(author?.headline);
   if (headline) lines.push(`Headline: ${headline}`);
 
+  const leadId = clean(json.leadId);
+  if (leadId) lines.push(`Unique ID: ${leadId}`);
+  const serialNo = clean(json.serialNo);
+  if (serialNo != null) lines.push(`Sr. No.: ${serialNo}`);
+
+  const executionDate = clean(json.executionDate);
+  if (executionDate) lines.push(`Execution Date: ${executionDate}`);
+
   const published = clean(json.publishedAt);
   if (published) lines.push(`Published: ${published}`);
+
+  if (json.qualifiedLead === true) lines.push(`Qualified lead: yes`);
+  else if (json.qualifiedLead === false) lines.push(`Qualified lead: no`);
+  if (json.candidateOpportunity === true) {
+    lines.push(`Candidate opportunity: yes`);
+  }
 
   const categories = stringList(json.matchedCategories);
   if (categories.length) {
     lines.push(`Matched categories: ${categories.join(", ")}`);
+  }
+
+  const phrases = Array.isArray(json.matchedPhrases)
+    ? json.matchedPhrases
+        .map((entry) => {
+          if (typeof entry === "string") return clean(entry);
+          const rec = asRecord(entry);
+          return clean(rec?.phrase || rec?.matchedText);
+        })
+        .filter((entry): entry is string => Boolean(entry))
+    : [];
+  if (phrases.length) {
+    lines.push(`Matched phrases: ${phrases.join(", ")}`);
   }
 
   const keywords = stringList(json.matchedKeywords);

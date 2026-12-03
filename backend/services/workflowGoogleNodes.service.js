@@ -1668,19 +1668,38 @@ const parseColumnMappings = (raw) => {
  */
 const toSheetCell = (
   value,
-  { valueInputMode = "USER_ENTERED", trustedFormula = false } = {}
+  {
+    valueInputMode = "USER_ENTERED",
+    trustedFormula = false,
+    treatAsText = false,
+  } = {}
 ) => {
   if (value == null) return "";
   if (typeof value === "boolean") return value;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return "";
+    if (treatAsText && valueInputMode === "USER_ENTERED") {
+      // Prevent Sheets from coercing leadId / serialNo into imprecise numbers.
+      return `'${String(value)}`;
+    }
     return value;
   }
   if (Array.isArray(value)) {
     return value
       .map((v) => {
         if (v == null) return "";
-        if (typeof v === "object") return JSON.stringify(v);
+        if (typeof v === "object") {
+          // Prefer human phrase/label fields (matchedPhrases, categories).
+          const phrase =
+            v.phrase ||
+            v.label ||
+            v.name ||
+            v.matchedText ||
+            v.query ||
+            null;
+          if (phrase != null && String(phrase).trim()) return String(phrase).trim();
+          return JSON.stringify(v);
+        }
         return String(v);
       })
       .filter((s) => s !== "")
@@ -1696,9 +1715,9 @@ const toSheetCell = (
   if (
     valueInputMode === "USER_ENTERED" &&
     !trustedFormula &&
-    /^[=+\-@\t\r]/.test(text)
+    (treatAsText || /^[=+\-@\t\r]/.test(text))
   ) {
-    text = `'${text}`;
+    if (!text.startsWith("'")) text = `'${text}`;
   }
   return text;
 };
@@ -1863,13 +1882,14 @@ const resolveMappedCell = (
   if (source === "blank") {
     return { value: "", present: false };
   }
+  const treatAsText = mapping?.treatAsText === true;
   if (source === "static") {
     const raw = mapping.staticValue ?? "";
     if (normalizeValueFormat(mapping?.valueFormat || "original") !== "original") {
       return applyMappingValueFormat(raw, mapping, valueInputMode, context);
     }
     return {
-      value: toSheetCell(raw, { valueInputMode }),
+      value: toSheetCell(raw, { valueInputMode, treatAsText }),
       present: true,
     };
   }
@@ -1881,7 +1901,10 @@ const resolveMappedCell = (
     if (normalizeValueFormat(mapping?.valueFormat || "original") !== "original") {
       return applyMappingValueFormat(raw, mapping, valueInputMode, context);
     }
-    return { value: toSheetCell(raw, { valueInputMode }), present: true };
+    return {
+      value: toSheetCell(raw, { valueInputMode, treatAsText }),
+      present: true,
+    };
   }
   const path = String(mapping.path || "").trim();
   if (!path) return { value: "", present: false };
@@ -1890,7 +1913,10 @@ const resolveMappedCell = (
   if (normalizeValueFormat(mapping?.valueFormat || "original") !== "original") {
     return applyMappingValueFormat(raw, mapping, valueInputMode, context);
   }
-  return { value: toSheetCell(raw, { valueInputMode }), present: true };
+  return {
+    value: toSheetCell(raw, { valueInputMode, treatAsText }),
+    present: true,
+  };
 };
 
 const resolveMappedRow = (
