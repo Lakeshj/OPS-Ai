@@ -463,16 +463,22 @@ const filterBuyerRelevance = (
   );
   const limited = accepted.slice(0, limit || accepted.length);
 
+  // M13.2.11 — observation labels only (does not change eligibility / counts).
+  const {
+    annotateRelevanceObservation,
+  } = require("./relevanceObservation");
+  const observed = annotateRelevanceObservation(limited);
+
   return {
-    rows: limited,
+    rows: observed,
     diagnostics: {
       applied: true,
       sortMode,
       qualificationMode: qMode,
       rawCount: raw.length,
       acceptedBeforeLimit: accepted.length,
-      acceptedCount: limited.length,
-      qualifiedLeadCount: Math.min(qualifiedCount, limited.length),
+      acceptedCount: observed.length,
+      qualifiedLeadCount: Math.min(qualifiedCount, observed.length),
       competitorPromotionsExcluded: excluded.seller_promo,
       recruitmentExcluded: excluded.recruitment,
       informationalExcluded: excluded.informational,
@@ -481,6 +487,9 @@ const filterBuyerRelevance = (
       potentialBuyerOpportunities: potentialBuyer,
       partnershipOpportunities: partnership,
       excluded,
+      relevanceObservationMode: "observation",
+      relevanceObservationNote:
+        "relevanceStatus is additive review metadata and does not filter leads",
     },
   };
 };

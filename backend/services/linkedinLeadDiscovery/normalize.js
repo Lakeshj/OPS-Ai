@@ -438,6 +438,19 @@ const normalizeLeadItem = (raw, context = {}) => {
     // Preserve discovery qualification; default false when unset.
     qualifiedLead: raw.qualifiedLead === true,
     reviewFlag: asString(raw.reviewFlag) || null,
+    // M13.2.11 observation fields (additive; do not affect eligibility).
+    relevanceStatus: asString(raw.relevanceStatus) || null,
+    relevanceReason: asString(raw.relevanceReason) || null,
+    buyerIntentEvidence: Array.isArray(raw.buyerIntentEvidence)
+      ? raw.buyerIntentEvidence
+      : [],
+    reviewRequired: raw.reviewRequired === true,
+    requirementFingerprint: asString(raw.requirementFingerprint) || null,
+    duplicateRequirementSuspect: raw.duplicateRequirementSuspect === true,
+    relevanceObservation:
+      raw.relevanceObservation && typeof raw.relevanceObservation === "object"
+        ? raw.relevanceObservation
+        : null,
     sourceAdapter: asString(raw._sourceAdapter) || null,
     _meta: {
       provider: "linkedin_lead_discovery",
@@ -451,6 +464,9 @@ const normalizeLeadItem = (raw, context = {}) => {
       sourceAdapter: asString(raw._sourceAdapter) || null,
       sourcePlatform: SOURCE_PLATFORM,
       executionDate,
+      relevanceObservationMode:
+        raw.relevanceObservation?.mode ||
+        (raw.relevanceStatus ? "observation" : null),
     },
   };
 };

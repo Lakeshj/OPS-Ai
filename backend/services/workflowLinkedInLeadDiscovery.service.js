@@ -542,6 +542,22 @@ const wrapResult = async (
     items = assigned.items.map((row) => ({ json: row }));
   }
 
+  // M13.2.11 — observation-only duplicate-requirement flags (no eligibility change).
+  if (isDiscovery && items.length) {
+    try {
+      const {
+        annotateRelevanceObservation,
+        annotateDuplicateRequirementSuspects,
+      } = require("./linkedinLeadDiscovery/relevanceObservation");
+      const annotated = annotateDuplicateRequirementSuspects(
+        annotateRelevanceObservation(items.map((row) => row.json || row))
+      );
+      items = annotated.map((row) => ({ json: row }));
+    } catch (_) {
+      /* observation must never break discovery */
+    }
+  }
+
   const beforeLimit = items.length;
   const outputCap =
     effectiveMaxOutput != null && Number.isFinite(Number(effectiveMaxOutput))

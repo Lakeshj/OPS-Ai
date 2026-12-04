@@ -43,6 +43,12 @@ const LEGACY_COMPAT_PATHS = Object.freeze([
   "leadId",
   "serialNo",
   "reviewFlag",
+  "relevanceStatus",
+  "relevanceReason",
+  "buyerIntentEvidence",
+  "reviewRequired",
+  "requirementFingerprint",
+  "duplicateRequirementSuspect",
   "sourceAdapter",
 ]);
 
