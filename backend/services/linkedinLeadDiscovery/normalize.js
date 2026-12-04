@@ -8,10 +8,16 @@
 const {
   matchKeywordsInText,
   matchMasterPhrases,
+  dedupeMatchedPhrasesForOutput,
   resolveMatchedCategoryIds,
 } = require("./keywordEngine");
 const { CATEGORY_BY_ID } = require("./keywordLibrary");
 const { SOURCE_PLATFORM } = require("./outputContract");
+const {
+  extractBusinessEmails,
+  extractCompanyWebsites,
+  extractBusinessPhones,
+} = require("../dataEnrichment/nativePostExtraction");
 
 const asString = (value) => {
   if (value == null) return null;
@@ -98,10 +104,14 @@ const isYearLikeAmount = (rawAmount) => {
 };
 
 const isPhoneLikeAmount = (fullText, matchIndex, rawAmount) => {
-  const digits = String(rawAmount || "").replace(/\D/g, "");
+  const raw = String(rawAmount || "");
+  // Currency amounts and explicit ranges are never phone numbers.
+  if (/(?:[$€£¥₹]|usd|inr|eur|gbp|rs\.?)/i.test(raw)) return false;
+  if (/(?:[-–—]|to)\s*(?:[$€£¥₹]|usd|inr|eur|gbp|rs\.?|\d)/i.test(raw)) return false;
+  const digits = raw.replace(/\D/g, "");
   if (digits.length >= 10) return true;
   const window = fullText
-    .slice(Math.max(0, matchIndex - 20), matchIndex + String(rawAmount).length + 20)
+    .slice(Math.max(0, matchIndex - 20), matchIndex + raw.length + 20)
     .toLowerCase();
   return /\b(?:phone|mobile|whatsapp|call me|contact(?:\s+number)?)\b/.test(window);
 };
@@ -121,9 +131,9 @@ const extractExplicitBudget = (content) => {
     const start = wordMatch.index;
     const window = text.slice(start, start + 120);
 
-    // Currency-first patterns (₹ / $ / € / £ / Rs / INR …)
+    // Currency-first patterns (₹ / $ / € / £ / Rs / INR / US$ …) including full ranges.
     const currencyAmountRe =
-      /((?:[$€£¥₹]|rs\.?|inr|usd|eur|gbp)\s*[\d,]+(?:\.\d+)?(?:\s*(?:[-–—to]+\s*(?:[$€£¥₹]|rs\.?|inr|usd|eur|gbp)?\s*[\d,]+(?:\.\d+)?)?)?(?:\s*(?:k|m|mn|million|thousand|lakh|lac|crore))?(?:\s*(?:usd|inr|eur|gbp|rs\.?))?)/i;
+      /((?:(?:us\s*)?[$€£¥₹]|rs\.?|inr|usd|eur|gbp)\s*[\d,]+(?:\.\d+)?(?:\s*(?:[-–—]|to)\s*(?:(?:us\s*)?[$€£¥₹]|rs\.?|inr|usd|eur|gbp)?\s*[\d,]+(?:\.\d+)?)?(?:\s*(?:k|m|mn|million|thousand|lakh|lac|crore))?(?:\s*(?:usd|inr|eur|gbp|rs\.?))?)/i;
     // Scaled amounts without currency symbol (12k, 5 lakh)
     const scaledAmountRe =
       /(\d[\d,]*(?:\.\d+)?\s*(?:k|m|mn|million|thousand|lakh|lac|crore)(?:\s*(?:[-–—to]+\s*\d[\d,]*(?:\.\d+)?\s*(?:k|m|mn|million|thousand|lakh|lac|crore)?)?)?(?:\s*(?:usd|inr|eur|gbp|rs\.?))?)/i;
@@ -299,13 +309,19 @@ const normalizeLeadItem = (raw, context = {}) => {
     Array.isArray(raw.matchedKeywords) && raw.matchedKeywords.length
       ? raw.matchedKeywords.map(String)
       : matchKeywordsInText(content || "", queries);
-  const matchedPhrases =
+  const matchedPhrasesRaw =
     Array.isArray(raw.matchedPhrases) && raw.matchedPhrases.length
       ? raw.matchedPhrases
       : matchMasterPhrases(content || "", {
           categoryIds: context.categoryIds,
           phrases: matchedKeywords,
         });
+  const phraseDedupe = dedupeMatchedPhrasesForOutput(matchedPhrasesRaw);
+  const matchedPhrases = phraseDedupe.matchedPhrases;
+  const matchedPhrasesEvidence =
+    Array.isArray(raw.matchedPhrasesEvidence) && raw.matchedPhrasesEvidence.length
+      ? raw.matchedPhrasesEvidence
+      : phraseDedupe.matchedPhrasesEvidence;
   const matchedCategoryIds = resolveMatchedCategoryIds(
     content || "",
     matchedKeywords,
@@ -391,11 +407,56 @@ const normalizeLeadItem = (raw, context = {}) => {
     else contentKind = "missing";
   }
 
-  const company = pickCompanyObject(raw, {
+  let company = pickCompanyObject(raw, {
     authorCompanyUrl: isCompanyLinkedInUrl(profileUrl) ? profileUrl : null,
     authorName: companyName,
   });
-  const contact = pickContactObject(raw);
+  let contact = pickContactObject(raw);
+
+  // M13.2.12 — Stage 1 native post extraction for empty fields only (no invent).
+  if (content) {
+    if (!contact?.workEmail) {
+      const emails = extractBusinessEmails(content);
+      if (emails[0]?.email) {
+        contact = {
+          ...(contact || {}),
+          workEmail: emails[0].email,
+          workEmailRole: emails[0].role,
+          workEmailProvenance: "post_content",
+        };
+      }
+    }
+    if (!contact?.phone) {
+      const phones = extractBusinessPhones(content);
+      if (phones[0]?.phone) {
+        contact = {
+          ...(contact || {}),
+          phone: phones[0].phone,
+          phoneProvenance: "post_content",
+        };
+      }
+    }
+    if (!company?.website) {
+      const sites = extractCompanyWebsites(content, {
+        companyHint: companyName || author?.name,
+      });
+      const best = sites.find((s) => s.confidence !== "low") || sites[0];
+      if (best?.website) {
+        company = {
+          ...(company || {
+            linkedinUrl: null,
+            industry: null,
+            employeeSize: null,
+            foundedYear: null,
+            annualTurnover: null,
+            description: null,
+          }),
+          website: best.website,
+        };
+      }
+    }
+  }
+
   const budget =
     asString(raw.requirement?.budget) ||
     asString(raw.budget) ||
@@ -417,6 +478,7 @@ const normalizeLeadItem = (raw, context = {}) => {
           : false,
     matchedKeywords,
     matchedPhrases,
+    matchedPhrasesEvidence,
     matchedCategoryIds,
     matchedCategories,
     matchedIntentIds,
@@ -447,6 +509,7 @@ const normalizeLeadItem = (raw, context = {}) => {
     reviewRequired: raw.reviewRequired === true,
     requirementFingerprint: asString(raw.requirementFingerprint) || null,
     duplicateRequirementSuspect: raw.duplicateRequirementSuspect === true,
+    identicalContentRepostSuspect: raw.identicalContentRepostSuspect === true,
     relevanceObservation:
       raw.relevanceObservation && typeof raw.relevanceObservation === "object"
         ? raw.relevanceObservation

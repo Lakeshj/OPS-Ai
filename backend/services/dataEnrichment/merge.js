@@ -1,8 +1,17 @@
 /**
  * Merge enrichment patches into existing lead items without wiping values.
+ * M13.2.12: never overwrite verified/higher-confidence values with weaker extracts.
  */
 
 const { getPath, setPath, isEmptyValue, cloneJson } = require("./paths");
+
+const verificationRank = (status) => {
+  const s = String(status || "").toLowerCase();
+  if (s === "verified" || s === "confirmed") return 3;
+  if (s === "not_applicable") return 2;
+  if (s === "syntactic_only" || s === "unverified_candidate") return 1;
+  return 0;
+};
 
 /**
  * @param {object} baseItem
@@ -22,16 +31,28 @@ const mergeEnrichment = (baseItem, patch, options = {}) => {
       continue;
     }
     const existing = getPath(out, path);
-    if (!refresh && !isEmptyValue(existing)) {
-      skipped.push({ path, reason: "preserve_existing" });
-      continue;
+    const incomingMeta = options.fieldMeta?.[path];
+    const existingMeta = fieldMeta[path];
+    if (!isEmptyValue(existing)) {
+      if (refresh) {
+        // explicit refresh mode may replace
+      } else {
+        const stronger =
+          verificationRank(incomingMeta?.verificationStatus) >
+          verificationRank(existingMeta?.verificationStatus);
+        // Never replace verified/existing with weaker extracted values.
+        if (!stronger) {
+          skipped.push({ path, reason: "preserve_existing" });
+          continue;
+        }
+      }
     }
     setPath(out, path, value);
     applied.push(path);
-    if (options.fieldMeta?.[path]) {
+    if (incomingMeta) {
       fieldMeta[path] = {
-        ...options.fieldMeta[path],
-        retrievedAt: options.fieldMeta[path].retrievedAt || new Date().toISOString(),
+        ...incomingMeta,
+        retrievedAt: incomingMeta.retrievedAt || new Date().toISOString(),
       };
     }
   }

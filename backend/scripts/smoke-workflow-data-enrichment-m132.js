@@ -258,7 +258,10 @@ const fixturePath = path.join(__dirname, "fixtures/data-enrichment-m132.json");
 
   await check("M132-11 Field capability matrix", () => {
     assert.equal(fieldCapability("opsai_native", "author.headline").mayConsumeCredits, false);
-    assert.equal(fieldCapability("opsai_native", "author.headline").supported, false);
+    // M13.2.12: explicit designation / contact / website extractable from post content.
+    assert.equal(fieldCapability("opsai_native", "author.headline").supported, true);
+    assert.equal(fieldCapability("opsai_native", "contact.workEmail").supported, true);
+    assert.equal(fieldCapability("opsai_native", "company.website").supported, true);
     assert.equal(fieldCapability("opsai_native", "requirement.budget").label, "Local extraction");
     assert.equal(fieldCapability("apify", "contact.workEmail").supported, false);
     assert.equal(fieldCapability("hunter", "contact.workEmail").supported, true);

@@ -316,6 +316,15 @@ export const LINKEDIN_LEAD_ITEM_FIELDS = [
     optional: true,
   },
   {
+    path: "identicalContentRepostSuspect",
+    label: "Identical Content Repost Suspect",
+    type: "boolean",
+    group: "Status",
+    optional: true,
+    description:
+      "Observation-only: same normalized content across different authors. Does not filter or merge leads.",
+  },
+  {
     path: "engagement.likes",
     label: "Likes",
     type: "number",

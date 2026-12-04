@@ -60,7 +60,15 @@ const SAFE_KEYS = new Set([
   "companyMatchedCount",
   "companySampleKeys",
   "externalFieldsApplied",
+  "localFieldsApplied",
+  "nativeFieldsExtracted",
+  "nativeExtractedPaths",
+  "externalRequestsAvoided",
+  "cacheFieldsReused",
   "fieldsPopulated",
+  "fieldsPreserved",
+  "remainingMissing",
+  "enrichmentDurationMs",
 ]);
 
 const stripUnsafe = (value, depth = 0) => {

@@ -1,0 +1,52 @@
+{
+  "description": "M13.2.12 Long Story Skincare-style post with explicit website + business email in content.",
+  "post": {
+    "content": "Long Story Skincare is looking for a digital marketing and website design agency for brand growth. Our website is longstoryskincare.com. Please send your agency profile and proposals to partnerships@longstoryskincare.com. Estimated budget of US$20,000–US$40,000 for the website development project. Call us on +91 98765 43210 for project discussions.",
+    "author": {
+      "name": "Long Story Skincare",
+      "headline": null,
+      "profileUrl": "https://www.linkedin.com/company/long-story-skincare-sanitized"
+    },
+    "sourcePostUrl": "https://www.linkedin.com/posts/long-story-skincare-sanitized-agency-search",
+    "sourcePostId": "urn:li:activity:longstory1",
+    "postedAt": "2026-12-03T10:00:00.000Z"
+  },
+  "multiEmailPost": {
+    "content": "We need a performance marketing partner for BrightCart. Email your proposal to proposals@brightcart.example and for press reach press@mediadesk.example. Our website is www.brightcart.example/about.",
+    "author": {
+      "name": "Priya Nair",
+      "headline": "Founder",
+      "profileUrl": "https://www.linkedin.com/in/priya-nair-sanitized"
+    }
+  },
+  "clientVsAuthorPost": {
+    "content": "On behalf of Nova Retail Group, we are looking for an SEO agency. I am the founder of Counsel Agency. Please submit your application to bids@counselagency.example.",
+    "author": {
+      "name": "Sam Counsel",
+      "headline": "Founder at Counsel Agency",
+      "profileUrl": "https://www.linkedin.com/in/sam-counsel-sanitized"
+    }
+  },
+  "numericNoisePost": {
+    "content": "Looking for a web development partner. Our team has 25 employees, founded in 2019, postal code 560001. Budget is $15,000. Order #998877 is unrelated.",
+    "author": { "name": "Noise Co", "profileUrl": "https://www.linkedin.com/company/noise-co-sanitized" }
+  },
+  "duplicateContentPair": [
+    {
+      "content": "Looking for a website design agency for ecommerce redesign. Need proposals this month for a complete rebuild.",
+      "author": {
+        "name": "Author A",
+        "profileUrl": "https://www.linkedin.com/in/author-a-sanitized"
+      },
+      "sourcePostUrl": "https://www.linkedin.com/posts/author-a-post-1"
+    },
+    {
+      "content": "Looking for a website design agency for ecommerce redesign. Need proposals this month for a complete rebuild.",
+      "author": {
+        "name": "Author B",
+        "profileUrl": "https://www.linkedin.com/in/author-b-sanitized"
+      },
+      "sourcePostUrl": "https://www.linkedin.com/posts/author-b-post-2"
+    }
+  ]
+}

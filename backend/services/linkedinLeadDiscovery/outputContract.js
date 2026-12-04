@@ -49,6 +49,8 @@ const LEGACY_COMPAT_PATHS = Object.freeze([
   "reviewRequired",
   "requirementFingerprint",
   "duplicateRequirementSuspect",
+  "identicalContentRepostSuspect",
+  "matchedPhrasesEvidence",
   "sourceAdapter",
 ]);
 

@@ -1,6 +1,7 @@
 /**
  * OpsAi Native enrichment — no external cost.
  * Extracts explicit requirement / identity signals already present in the item.
+ * M13.2.12: Stage 1 native post extraction for email / website / phone / company.
  */
 
 const {
@@ -12,6 +13,9 @@ const {
   matchCategoriesFromContent,
 } = require("../../linkedinLeadDiscovery/keywordEngine");
 const { CATEGORY_BY_ID } = require("../../linkedinLeadDiscovery/keywordLibrary");
+const {
+  extractFromPostContent,
+} = require("../nativePostExtraction");
 
 const asString = (v) => {
   if (v == null) return null;
@@ -48,7 +52,7 @@ const extractRequirementSummary = (content) => {
 };
 
 /**
- * @returns {{ patch: Record<string, any>, fieldMeta: Record<string, object>, lookups: number }}
+ * @returns {{ patch: Record<string, any>, fieldMeta: Record<string, object>, lookups: number, candidates?: object, extractedFieldCount?: number }}
  */
 const enrichNative = ({ identity, missingFields, item }) => {
   const missing = new Set(missingFields || []);
@@ -125,7 +129,37 @@ const enrichNative = ({ identity, missingFields, item }) => {
     mark("company.website", asString(item.website));
   }
 
-  return { patch, fieldMeta, lookups: 0, provider: "opsai_native" };
+  // M13.2.12 — reusable Stage 1 native post extraction (email/web/phone/company).
+  const postExtract = extractFromPostContent(content, {
+    missingFields: [...missing].filter((f) => patch[f] == null),
+    item,
+  });
+  Object.assign(patch, postExtract.patch);
+  Object.assign(fieldMeta, postExtract.fieldMeta);
+
+  // Attach non-canonical candidates for review (never overwrite author.company with client).
+  if (postExtract.candidates?.requestingBusiness) {
+    patch._nativeCandidates = {
+      ...(item?._nativeCandidates || {}),
+      requestingBusiness: postExtract.candidates.requestingBusiness,
+      companies: postExtract.candidates.companies || [],
+      emails: (postExtract.candidates.emails || []).map((e) => ({
+        role: e.role,
+        contextual: e.contextual,
+        // Never put raw email into diagnostics elsewhere; keep on item only.
+        email: e.email,
+      })),
+    };
+  }
+
+  return {
+    patch,
+    fieldMeta,
+    lookups: 0,
+    provider: "opsai_native",
+    candidates: postExtract.candidates,
+    extractedFieldCount: Object.keys(patch).length,
+  };
 };
 
 module.exports = {

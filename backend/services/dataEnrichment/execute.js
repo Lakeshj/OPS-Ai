@@ -143,6 +143,7 @@ const enrichItems = async ({
   onProgress = null,
 } = {}) => {
   const diag = typeof onDiag === "function" ? onDiag : () => {};
+  const enrichStartedAt = Date.now();
   const capability = providerSupportsOperation(provider, operation);
   if (!capability.supported) {
     throw new AppError(
@@ -190,6 +191,9 @@ const enrichItems = async ({
     unmatched: 0,
     localFieldsApplied: 0,
     externalFieldsApplied: 0,
+    nativeFieldsExtracted: 0,
+    externalRequestsAvoided: 0,
+    cacheFieldsReused: 0,
     preservedExistingFields: 0,
     rejectedMismatchedFields: 0,
     review: 0,
@@ -356,11 +360,9 @@ const enrichItems = async ({
       missing = ["contact.workEmail"];
     }
     // Keep local/native-capable fields; drop provider-unsupported for external lookup.
+    // M13.2.12: native Stage 1 fields always eligible regardless of selected provider.
     const nativeCapable = missing.filter(
-      (f) =>
-        f.startsWith("requirement.") ||
-        f === "matchedCategories" ||
-        fieldCapability("opsai_native", f).supported
+      (f) => fieldCapability("opsai_native", f).supported
     );
     const providerCapable = missing.filter(
       (f) => fieldCapability(provider, f).supported
@@ -454,18 +456,35 @@ const enrichItems = async ({
     /** @type {Array<{kind?: string, status?: string, reason?: string}>} */
     let providerStatuses = [];
     try {
-      if (
-        provider === "opsai_native" ||
-        missing.some(
-          (f) => f.startsWith("requirement.") || f === "matchedCategories"
-        )
-      ) {
-        const native = enrichNative({ identity, missingFields: missing, item: base });
+      // Stage 1 — always run native post extraction for native-capable missing fields
+      // before cache/external lookups (no paid requests).
+      const nativeMissing = missing.filter(
+        (f) => fieldCapability("opsai_native", f).supported
+      );
+      let nativeExtractedCount = 0;
+      if (nativeMissing.length) {
+        const native = enrichNative({
+          identity,
+          missingFields: nativeMissing,
+          item: base,
+        });
         patch = { ...patch, ...native.patch };
         fieldMeta = { ...fieldMeta, ...native.fieldMeta };
+        nativeExtractedCount = Object.keys(native.patch || {}).length;
+        report.nativeFieldsExtracted =
+          (report.nativeFieldsExtracted || 0) + nativeExtractedCount;
+        itemStatus.nativeFieldsExtracted = nativeExtractedCount;
+        itemStatus.nativeExtractedPaths = Object.keys(native.patch || {});
       }
 
       const remainingMissing = missing.filter((f) => patch[f] == null);
+      itemStatus.externalRequestsAvoided = Math.max(
+        0,
+        nativeMissing.filter((f) => patch[f] != null).length
+      );
+      report.externalRequestsAvoided =
+        (report.externalRequestsAvoided || 0) +
+        (itemStatus.externalRequestsAvoided || 0);
 
       if (provider === "apollo") {
         if (report.providerRequests >= lookupCap) {
@@ -591,8 +610,16 @@ const enrichItems = async ({
         identity.person.status === "ambiguous" &&
         missing.some((f) => f.startsWith("author.") || f.startsWith("contact."))
       ) {
+        // M13.2.12: keep native post-content business contacts (proposal emails/phones).
+        // Only strip provider-inferred contact fields when person identity is ambiguous.
         for (const key of Object.keys(patch)) {
-          if (key.startsWith("contact.")) {
+          if (!key.startsWith("contact.")) continue;
+          const meta = fieldMeta[key];
+          const fromPost =
+            meta &&
+            (meta.provider === "opsai_native" ||
+              meta.sourceReference === "post_content");
+          if (!fromPost) {
             delete patch[key];
             delete fieldMeta[key];
           }
@@ -801,8 +828,12 @@ const enrichItems = async ({
   }
 
   report.outputCount = outItems.length;
+  report.enrichmentDurationMs = Date.now() - enrichStartedAt;
   if (apifySession) {
     report.apifyBatch = apifySession.stats();
+    report.cacheFieldsReused =
+      (report.cacheFieldsReused || 0) +
+      Number(apifySession.stats().cacheHits || 0);
   }
   diag("progress", {
     stage: "completed",

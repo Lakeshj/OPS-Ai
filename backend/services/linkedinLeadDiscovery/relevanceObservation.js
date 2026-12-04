@@ -165,13 +165,23 @@ const annotateRelevanceObservation = (rows) => {
   });
 };
 
+const normalizeContentKey = (row) =>
+  String(row?.content || row?.text || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .slice(0, 2000);
+
 /**
  * Within a batch, flag later rows that share author + requirement fingerprint
  * but different post identity (observation only — does not drop rows).
+ * M13.2.12: also flag exact normalized content matches across different authors
+ * as suspected reposts (still observation-only).
  */
 const annotateDuplicateRequirementSuspects = (rows) => {
   const list = Array.isArray(rows) ? rows : [];
-  const seen = new Map();
+  const seenAuthorFp = new Map();
+  const seenContent = new Map();
   return list.map((row) => {
     const fp =
       row.requirementFingerprint || computeRequirementFingerprint(row);
@@ -184,30 +194,47 @@ const annotateDuplicateRequirementSuspects = (rows) => {
       .toLowerCase();
     const authorKey = authorUrl || (authorName ? `name:${authorName}` : "");
     const key = authorKey && fp ? `${authorKey}::${fp}` : null;
-    if (!key) {
-      return {
-        ...row,
-        requirementFingerprint: fp,
-        duplicateRequirementSuspect: false,
-      };
+    const contentKey = normalizeContentKey(row);
+
+    let duplicateRequirementSuspect = false;
+    let identicalContentRepostSuspect = false;
+    let reviewFlag = row.reviewFlag || null;
+    let relevanceReason = row.relevanceReason || null;
+    let reviewRequired = row.reviewRequired === true;
+
+    if (key && seenAuthorFp.has(key)) {
+      duplicateRequirementSuspect = true;
+      reviewRequired = true;
+      reviewFlag = reviewFlag || "duplicate_requirement_suspect";
+      relevanceReason = relevanceReason
+        ? `${relevanceReason}; duplicate requirement suspect (same author + content fingerprint)`
+        : "Duplicate requirement suspect (same author + content fingerprint)";
+    } else if (key) {
+      seenAuthorFp.set(key, true);
     }
-    if (seen.has(key)) {
-      return {
-        ...row,
-        requirementFingerprint: fp,
-        duplicateRequirementSuspect: true,
-        reviewRequired: true,
-        reviewFlag: row.reviewFlag || "duplicate_requirement_suspect",
-        relevanceReason: row.relevanceReason
-          ? `${row.relevanceReason}; duplicate requirement suspect (same author + content fingerprint)`
-          : "Duplicate requirement suspect (same author + content fingerprint)",
-      };
+
+    if (contentKey && contentKey.length >= 40) {
+      const prior = seenContent.get(contentKey);
+      if (prior && prior.authorKey && prior.authorKey !== authorKey) {
+        identicalContentRepostSuspect = true;
+        reviewRequired = true;
+        reviewFlag = reviewFlag || "identical_content_repost_suspect";
+        relevanceReason = relevanceReason
+          ? `${relevanceReason}; identical content across different authors (suspected repost)`
+          : "Identical content across different authors (suspected repost)";
+      } else if (!prior) {
+        seenContent.set(contentKey, { authorKey });
+      }
     }
-    seen.set(key, true);
+
     return {
       ...row,
       requirementFingerprint: fp,
-      duplicateRequirementSuspect: false,
+      duplicateRequirementSuspect,
+      identicalContentRepostSuspect,
+      reviewRequired,
+      ...(reviewFlag ? { reviewFlag } : {}),
+      ...(relevanceReason ? { relevanceReason } : {}),
     };
   });
 };

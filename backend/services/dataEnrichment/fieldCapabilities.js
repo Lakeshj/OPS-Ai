@@ -26,7 +26,11 @@ const fieldCapability = (providerId, fieldId) => {
       f.startsWith("requirement.") ||
       f === "matchedCategories" ||
       f === "author.company" ||
-      f === "company.linkedinUrl"
+      f === "author.headline" ||
+      f === "company.linkedinUrl" ||
+      f === "company.website" ||
+      f === "contact.workEmail" ||
+      f === "contact.phone"
     ) {
       return {
         supported: true,
@@ -74,8 +78,9 @@ const fieldCapability = (providerId, fieldId) => {
     }
     if (f === "contact.workEmail") {
       return {
+        // Apify does not resolve emails; Stage 1 native still runs via opsai_native capability union.
         supported: false,
-        label: "Requires Hunter or Apollo",
+        label: "Local post extract (Stage 1) · else Hunter/Apollo",
         mayConsumeCredits: false,
       };
     }

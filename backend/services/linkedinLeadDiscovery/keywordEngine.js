@@ -445,6 +445,30 @@ const matchMasterPhrases = (
 };
 
 /**
+ * M13.2.12 — Deduplicate phrases for display/Sheets output only.
+ * Keeps first occurrence; preserves full evidence separately.
+ */
+const dedupeMatchedPhrasesForOutput = (phrases) => {
+  const list = Array.isArray(phrases) ? phrases : [];
+  const seen = new Set();
+  const display = [];
+  for (const entry of list) {
+    const phrase =
+      typeof entry === "string" ? entry : entry && entry.phrase != null
+        ? String(entry.phrase)
+        : "";
+    const key = normalizeKey(phrase);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    display.push(entry);
+  }
+  return {
+    matchedPhrases: display,
+    matchedPhrasesEvidence: list,
+  };
+};
+
+/**
  * Coverage report for mandatory master phrases vs submitted search queries.
  */
 const buildPhraseCoverage = ({
@@ -617,6 +641,7 @@ module.exports = {
   resolveIntentIds,
   matchKeywordsInText,
   matchMasterPhrases,
+  dedupeMatchedPhrasesForOutput,
   buildPhraseCoverage,
   phraseVariants,
   matchCategoriesForKeywords,
