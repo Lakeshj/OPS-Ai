@@ -413,6 +413,13 @@ const createApifyLookupSession = ({
         itemCount: items.length,
         requestedCount: chunk.length,
         matchedCount: matched,
+        emptyDataset: items.length === 0,
+        failureHint:
+          items.length === 0
+            ? "Company Actor returned an empty dataset. May be unavailable company pages, access restriction, rate limiting, or schema change — do not treat as successful enrichment."
+            : matched === 0
+              ? "Company Actor returned rows but none matched requested company identity."
+              : null,
         sampleKeys:
           items[0] && typeof items[0] === "object"
             ? Object.keys(items[0]).slice(0, 20)

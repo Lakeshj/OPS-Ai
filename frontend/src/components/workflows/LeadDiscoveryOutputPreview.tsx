@@ -108,8 +108,9 @@ export function LeadDiscoveryOutputPreview({
       ) : null}
       {showTechnicalHint ? (
         <p className="mt-2 text-[10px] text-muted-foreground">
-          Candidate opportunities only — not auto-qualified leads. Raw JSON
-          remains available to downstream nodes.
+          Public-post opportunities. Check Qualified lead / Relevance labels and
+          executed qualification mode in diagnostics. Raw JSON remains available
+          to downstream nodes.
         </p>
       ) : null}
     </div>

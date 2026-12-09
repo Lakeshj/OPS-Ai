@@ -112,8 +112,9 @@ export function LinkedInLeadOutputPreview({
       ) : null}
       {showTechnicalHint ? (
         <p className="mt-2 text-[10px] text-muted-foreground">
-          Candidate opportunities only — not auto-qualified leads. Raw JSON
-          remains available to downstream nodes.
+          Public-post opportunities. Check each row&apos;s Qualified lead /
+          Relevance labels and the run&apos;s executed qualification mode in
+          diagnostics. Raw JSON remains available to downstream nodes.
         </p>
       ) : null}
     </div>

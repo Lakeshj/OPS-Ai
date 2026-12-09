@@ -248,6 +248,7 @@ const search = async (spec = {}) => {
         queries: batch.queries,
         operation: spec.operation,
         maxResults: batchMaxItems,
+        searchStrategy: spec.searchStrategy,
       });
       const batchCap =
         remainingChargeUsd != null ? remainingChargeUsd : gate.maxTotalChargeUsd;

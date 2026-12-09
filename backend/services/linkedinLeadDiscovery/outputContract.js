@@ -51,6 +51,11 @@ const LEGACY_COMPAT_PATHS = Object.freeze([
   "duplicateRequirementSuspect",
   "identicalContentRepostSuspect",
   "matchedPhrasesEvidence",
+  "geography.businessCountry",
+  "geography.projectCountry",
+  "geography.authorCountry",
+  "geography.marketStatus",
+  "geography.locationConfidence",
   "sourceAdapter",
 ]);
 

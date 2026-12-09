@@ -71,6 +71,12 @@ function leadRow(json: Record<string, unknown>) {
     metaBits: [
       categories[0] ? `Category: ${categories[0]}` : null,
       keywords.length ? `Keywords: ${keywords.join(", ")}` : null,
+      json.qualifiedLead === true
+        ? "Qualified lead"
+        : json.qualifiedLead === false
+          ? "Candidate"
+          : null,
+      str(json.relevanceStatus) ? `Relevance: ${str(json.relevanceStatus)}` : null,
       engagement?.likes != null ? `${engagement.likes} likes` : null,
       engagement?.comments != null ? `${engagement.comments} comments` : null,
       str(json.dataProvider) ? `Provider: ${str(json.dataProvider)}` : null,
@@ -107,6 +113,13 @@ export function resolveLinkedInLeadOutputPresentation(args: {
   if (!items.length) return null;
   if (items.length >= 1) {
     const listRows = items.map(leadRow);
+    const qualified = items.filter((j) => j.qualifiedLead === true).length;
+    const modeHint =
+      qualified === items.length && items.length > 0
+        ? `${items.length} qualified buyer opportunities`
+        : qualified > 0
+          ? `${items.length} opportunities (${qualified} qualified)`
+          : `${items.length} opportunities`;
     const block: LinkedInLeadReadableBlock = {
       title: "LinkedIn · Lead Discovery",
       layout: "lead_list",
@@ -114,7 +127,7 @@ export function resolveLinkedInLeadOutputPresentation(args: {
       listRows,
       text: [
         "LinkedIn · Lead Discovery",
-        `${items.length} candidate opportunities`,
+        modeHint,
         "",
         ...listRows.map((r) => r.title),
       ].join("\n"),

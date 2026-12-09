@@ -567,12 +567,24 @@ const enrichApify = async ({
           reason: "identity_mismatch",
         });
       } else if (!statuses.some((s) => s.kind === "company")) {
+        const batchHint =
+          lookupSession?.stats?.()?.lastCompanyRun ||
+          lookupSession?.lastCompanyRun ||
+          null;
+        const empty =
+          batchHint?.emptyDataset === true ||
+          (batchHint?.itemCount === 0 && batchHint?.requestedCount > 0);
         statuses.push({
           kind: "company",
           status: "unmatched",
-          reason: lookupSession
-            ? "batch_attempted_or_no_provider_result"
-            : "no_provider_result",
+          reason: empty
+            ? "company_actor_empty_dataset"
+            : lookupSession
+              ? "batch_attempted_or_no_provider_result"
+              : "no_provider_result",
+          detail: empty
+            ? "andrew_babo/linkedin-company returned no rows for requested company URLs. Preserve discovery lead; do not retry indefinitely. Residential-proxy suggestions from the Actor are unconfirmed root causes."
+            : null,
         });
       }
     }

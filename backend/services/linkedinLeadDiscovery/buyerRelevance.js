@@ -205,9 +205,29 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
     buyerScore += 8;
   }
 
+  // Client-acquisition sellers often reuse buyer phrasing
+  // ("looking for brands that need a digital marketing agency").
+  const clientAcquisitionSeller =
+    /\b(?:looking for|seeking|want|need)\b.{0,50}\b(?:new )?(?:clients?|brands?|customers?)\b/i.test(
+      contentOnly
+    ) ||
+    /\b(?:taking on|onboarding|available for|accepting)\b.{0,40}\b(?:new )?(?:clients?|projects?)\b/i.test(
+      contentOnly
+    ) ||
+    /\bwe (?:provide|offer|deliver|specialize in|specialise in|help businesses|help brands)\b/i.test(
+      contentOnly
+    ) ||
+    /\bour (?:agency|services?|solutions?|packages?)\b.{0,60}\b(?:offer|help|deliver|provide)\b/i.test(
+      contentOnly
+    );
+
   // Mixed: strong seller promo without separate buyer ask → exclude.
+  // M13.2.14: seller + client-acquisition framing must not win as direct_buyer
+  // merely because the same sentence also matches "looking for … agency".
   const hasStrongBuyer =
-    (direct.n > 0 || genuineOutsource) && quoted.n === 0;
+    (direct.n > 0 || genuineOutsource) &&
+    quoted.n === 0 &&
+    !(seller.n >= 1 && clientAcquisitionSeller && !genuineOutsource);
   const hasAnyBuyer =
     direct.n > 0 ||
     indirect.n > 0 ||
@@ -215,9 +235,10 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
     matchedIntentIds.length > 0 ||
     genuineOutsource;
   const clearSellerPromo =
-    (seller.n >= 1 || quoted.n >= 1) &&
-    !hasStrongBuyer &&
-    !genuineOutsource;
+    ((seller.n >= 1 || quoted.n >= 1 || clientAcquisitionSeller) &&
+      !hasStrongBuyer &&
+      !genuineOutsource) ||
+    (clientAcquisitionSeller && seller.n >= 1 && !genuineOutsource);
   // Job posts often contain "hiring … SEO" — treat as recruitment when HR signals dominate.
   const clearRecruitment =
     recruitment.n > 0 &&

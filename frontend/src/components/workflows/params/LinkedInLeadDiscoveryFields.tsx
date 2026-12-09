@@ -1351,7 +1351,27 @@ export function LinkedInLeadDiscoveryFields({
             <p className="mt-1 text-[10px] text-muted-foreground">
               Qualified mode excludes agency promos and keeps genuine buyer
               requirements. Broader mode keeps candidates with
-              qualifiedLead=false.
+              qualifiedLead=false. Executed mode is recorded in run diagnostics.
+            </p>
+          </div>
+          <div>
+            <Label className="text-[11px]">Search strategy</Label>
+            <Select
+              value={String(values.searchStrategy || "existing")}
+              onValueChange={(v) => patch({ searchStrategy: v })}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="existing">Existing search</SelectItem>
+                <SelectItem value="buyer_priority">Buyer priority</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Buyer Priority prepends additive procurement-oriented queries. It
+              does not replace the 140 master phrases. Defaults to Existing for
+              saved workflows.
             </p>
           </div>
           <div>
@@ -1373,6 +1393,80 @@ export function LinkedInLeadDiscoveryFields({
             <p className="mt-1 text-[10px] text-muted-foreground">
               Company policy reuses Unique ID / Sr. No. for the same verified
               company and flags genuinely new requirements for review.
+            </p>
+          </div>
+          <div>
+            <Label className="text-[11px]">Geographic search mode</Label>
+            <Select
+              value={String(values.geoMode || "global")}
+              onValueChange={(v) => patch({ geoMode: v })}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="global">Global</SelectItem>
+                <SelectItem value="india_first_global">
+                  India first + global
+                </SelectItem>
+                <SelectItem value="priority_countries_global">
+                  Priority countries + global
+                </SelectItem>
+                <SelectItem value="selected_countries_only">
+                  Selected countries only (query suffixes)
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Uses location-oriented search queries. The post-search Actor has no
+              documented country filter. Existing workflows default to Global.
+            </p>
+          </div>
+          <div>
+            <Label className="text-[11px]">Excluded business markets</Label>
+            <Input
+              value={
+                Array.isArray(values.excludedBusinessMarkets)
+                  ? values.excludedBusinessMarkets.join(", ")
+                  : String(values.excludedBusinessMarkets || "")
+              }
+              onChange={(e) =>
+                patch({
+                  excludedBusinessMarkets: e.target.value
+                    .split(/[\n,|]+/)
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+              placeholder="e.g. PK, Pakistan"
+            />
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Excludes only when business/project market evidence is reliable.
+              Author location alone never auto-excludes. Not hardcoded.
+            </p>
+          </div>
+          <div>
+            <Label className="text-[11px]">Target genuine leads (optional)</Label>
+            <Input
+              type="number"
+              min={0}
+              max={500}
+              value={
+                values.targetGenuineLeads != null
+                  ? String(values.targetGenuineLeads)
+                  : ""
+              }
+              onChange={(e) => {
+                const raw = e.target.value.trim();
+                patch({
+                  targetGenuineLeads: raw === "" ? null : Number(raw),
+                });
+              }}
+              placeholder="e.g. 10 across workflow"
+            />
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Desired outcome within Max Leads / provider budgets — not a
+              guaranteed minimum. Reported in diagnostics.
             </p>
           </div>
         </div>

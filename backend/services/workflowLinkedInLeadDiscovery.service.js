@@ -149,6 +149,47 @@ const sanitizeLinkedInLeadDiscoveryNodeData = (data) => {
     const d = String(next.dedupePolicy).trim().toLowerCase();
     next.dedupePolicy = d === "company" ? "company" : "post";
   }
+  if (next.searchStrategy != null) {
+    const {
+      normalizeSearchStrategy,
+    } = require("./linkedinLeadDiscovery/buyerPriorityVariants");
+    next.searchStrategy = normalizeSearchStrategy(next.searchStrategy);
+  }
+  if (next.geoMode != null || next.geographicMode != null) {
+    const { normalizeGeoMode, parseCountryList } = require("./linkedinLeadDiscovery/geography");
+    next.geoMode = normalizeGeoMode(next.geoMode || next.geographicMode);
+    delete next.geographicMode;
+  }
+  if (next.priorityCountries != null) {
+    const { parseCountryList } = require("./linkedinLeadDiscovery/geography");
+    next.priorityCountries = parseCountryList(next.priorityCountries);
+  }
+  if (next.excludedBusinessMarkets != null) {
+    const { parseCountryList } = require("./linkedinLeadDiscovery/geography");
+    next.excludedBusinessMarkets = parseCountryList(
+      next.excludedBusinessMarkets
+    );
+  }
+  if (next.indiaSharePercent != null) {
+    const n = Number(next.indiaSharePercent);
+    next.indiaSharePercent = Number.isFinite(n)
+      ? Math.min(Math.max(Math.round(n), 0), 100)
+      : 70;
+  }
+  if (next.targetGenuineLeads != null) {
+    const n = Number(next.targetGenuineLeads);
+    next.targetGenuineLeads =
+      Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), 500) : null;
+  }
+  if (next.extendedPublicationPeriod != null) {
+    next.extendedPublicationPeriod = String(
+      next.extendedPublicationPeriod || ""
+    ).trim() || null;
+  }
+  if (next.enableExtendedPublicationWindow != null) {
+    next.enableExtendedPublicationWindow =
+      next.enableExtendedPublicationWindow === true;
+  }
   if (normalizeProviderId(next.dataProvider) !== "apify") {
     delete next.apifyBillingMode;
     delete next.apifyCredentialId;
@@ -408,6 +449,10 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
     leadLimitMode: data.leadLimitMode || "total",
     maxLeads: data.maxResults || 25,
     balanceCategories: true,
+    searchStrategy: data.searchStrategy || "existing",
+    geoMode: data.geoMode || "global",
+    priorityCountries: data.priorityCountries || ["IN"],
+    indiaSharePercent: data.indiaSharePercent != null ? data.indiaSharePercent : 70,
   });
 
   if (!queryPlan.queries.length) {
@@ -443,6 +488,10 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
     publicationPeriod: data.publicationPeriod || "past-week",
     sortBy: data.sortBy || "recent",
     qualificationMode: data.qualificationMode,
+    searchStrategy: data.searchStrategy || queryPlan.searchStrategy || "existing",
+    geoMode: data.geoMode || "global",
+    excludedBusinessMarkets: data.excludedBusinessMarkets || [],
+    targetGenuineLeads: data.targetGenuineLeads || null,
     live: data.live === true,
     useFixtures,
     inputItems,
@@ -475,6 +524,24 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
     companyNewOpportunityMode:
       data.companyNewOpportunityMode || "flag_review",
     effectiveMaxOutput,
+    executedConfig: {
+      qualificationMode: data.qualificationMode || null,
+      sortBy: data.sortBy || "recent",
+      searchStrategy: data.searchStrategy || "existing",
+      geoMode: data.geoMode || "global",
+      priorityCountries: data.priorityCountries || [],
+      excludedBusinessMarkets: data.excludedBusinessMarkets || [],
+      publicationPeriod: data.publicationPeriod || "past-week",
+      maxResults: data.maxResults || 25,
+      leadLimitMode: data.leadLimitMode || "total",
+      dedupePolicy: data.dedupePolicy || "post",
+      intentExpansion: data.intentExpansion === true,
+      targetGenuineLeads: data.targetGenuineLeads || null,
+      excludeKeywordCount: Array.isArray(data.excludeKeywords)
+        ? data.excludeKeywords.length
+        : 0,
+      categoryIds: data.categoryIds || [],
+    },
   });
 };
 
@@ -492,6 +559,7 @@ const wrapResult = async (
     dedupePolicy = "post",
     companyNewOpportunityMode = "flag_review",
     effectiveMaxOutput = null,
+    executedConfig = null,
   } = {}
 ) => {
   const rawItems = Array.isArray(result?.items) ? result.items : [];
@@ -543,15 +611,38 @@ const wrapResult = async (
   }
 
   // M13.2.11 — observation-only duplicate-requirement flags (no eligibility change).
+  // M13.2.14 — geography annotate + optional excluded business markets.
+  let excludedByMarket = 0;
   if (isDiscovery && items.length) {
     try {
       const {
         annotateRelevanceObservation,
         annotateDuplicateRequirementSuspects,
       } = require("./linkedinLeadDiscovery/relevanceObservation");
-      const annotated = annotateDuplicateRequirementSuspects(
+      const {
+        annotateGeography,
+        shouldExcludeByBusinessMarket,
+      } = require("./linkedinLeadDiscovery/geography");
+      let annotated = annotateDuplicateRequirementSuspects(
         annotateRelevanceObservation(items.map((row) => row.json || row))
       );
+      annotated = annotated.map((row) => ({
+        ...row,
+        ...annotateGeography(row),
+      }));
+      const excludedMarkets = executedConfig?.excludedBusinessMarkets || [];
+      if (Array.isArray(excludedMarkets) && excludedMarkets.length) {
+        const kept = [];
+        for (const row of annotated) {
+          const decision = shouldExcludeByBusinessMarket(row, excludedMarkets);
+          if (decision.exclude) {
+            excludedByMarket += 1;
+            continue;
+          }
+          kept.push(row);
+        }
+        annotated = kept;
+      }
       items = annotated.map((row) => ({ json: row }));
     } catch (_) {
       /* observation must never break discovery */
@@ -609,6 +700,32 @@ const wrapResult = async (
   const candidateCount = items.filter(
     (r) => r.json?.candidateOpportunity === true
   ).length;
+  const genuineObsCount = items.filter(
+    (r) => r.json?.relevanceStatus === "genuine"
+  ).length;
+  const potentialObsCount = items.filter(
+    (r) => r.json?.relevanceStatus === "potential"
+  ).length;
+  const qModeResolved =
+    result?.providerMeta?.relevance?.qualificationMode ||
+    executedConfig?.qualificationMode ||
+    null;
+  const targetGenuine =
+    executedConfig?.targetGenuineLeads != null
+      ? Number(executedConfig.targetGenuineLeads)
+      : null;
+  const targetReached =
+    targetGenuine != null ? genuineObsCount >= targetGenuine : null;
+  const stopReason =
+    result?.providerMeta?.stopReason ||
+    leadLimitDiag.stopReason ||
+    "completed";
+  const qualificationLabel =
+    qModeResolved === "qualified"
+      ? "Qualified buyers only"
+      : qModeResolved === "candidates"
+        ? "Broader candidates"
+        : "Qualification mode not recorded";
   return {
     items,
     output: {
@@ -625,14 +742,49 @@ const wrapResult = async (
       leadLimit: leadLimitDiag,
       qualifiedLeadCount: qualifiedCount,
       candidateOpportunityCount: candidateCount,
+      genuineOpportunityCount: genuineObsCount,
+      potentialOpportunityCount: potentialObsCount,
       leadRegistry: leadRegistryDiag,
       excludedByKeyword,
+      excludedByBusinessMarket: excludedByMarket,
       paging: result?.paging || null,
       providerMeta,
       coverage: result?.providerMeta?.coverage || null,
-      candidateNote: phraseCoverage?.fullCoverage
-        ? "All selected mandatory phrases were submitted to the provider."
-        : "Results are candidate opportunities from public posts — not automatically qualified leads. Phrase coverage may be partial when query limits truncate the plan.",
+      executedConfig: {
+        ...(executedConfig || {}),
+        qualificationModeResolved: qModeResolved,
+        searchStrategy: plan?.searchStrategy || executedConfig?.searchStrategy,
+        geoMode: plan?.geoMode || executedConfig?.geoMode,
+        geoAllocation: plan?.geoAllocation || null,
+        buyerPriorityVariantsAdded: plan?.buyerPriorityVariantsAdded || 0,
+        selectedQueries: plan?.queries || queries || [],
+        queryCount: plan?.queryCount ?? (queries || []).length,
+        configuredMaxLeads: leadLimitDiag.configuredMaxLeads || executedConfig?.maxResults,
+        effectiveMaxLeads: leadLimitDiag.effectiveMaxOutput,
+        targetGenuineLeads: targetGenuine,
+        actualGenuineLeads: genuineObsCount,
+        targetReached,
+        targetShortfall:
+          targetGenuine != null
+            ? Math.max(0, targetGenuine - genuineObsCount)
+            : null,
+        stopReason,
+      },
+      qualificationMode: qModeResolved,
+      qualificationLabel,
+      searchStrategy: plan?.searchStrategy || executedConfig?.searchStrategy || "existing",
+      resultSummaryNote:
+        qModeResolved === "qualified"
+          ? `Qualified buyers only — ${qualifiedCount} qualified of ${items.length} returned. Observation genuine=${genuineObsCount}, potential=${potentialObsCount}.`
+          : qModeResolved === "candidates"
+            ? `Broader candidates — ${items.length} opportunities (${qualifiedCount} marked qualifiedLead=true).`
+            : phraseCoverage?.fullCoverage
+              ? "All selected mandatory phrases were submitted to the provider."
+              : "Results are public-post opportunities. Phrase coverage may be partial when query limits truncate the plan.",
+      candidateNote:
+        qModeResolved === "qualified"
+          ? `Executed as Qualified buyers only (${qualificationLabel}).`
+          : "Broader candidate mode retains borderline opportunities with qualifiedLead=false where applicable.",
     },
   };
 };

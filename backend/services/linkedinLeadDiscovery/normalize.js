@@ -510,6 +510,8 @@ const normalizeLeadItem = (raw, context = {}) => {
     requirementFingerprint: asString(raw.requirementFingerprint) || null,
     duplicateRequirementSuspect: raw.duplicateRequirementSuspect === true,
     identicalContentRepostSuspect: raw.identicalContentRepostSuspect === true,
+    geography:
+      raw.geography && typeof raw.geography === "object" ? raw.geography : null,
     relevanceObservation:
       raw.relevanceObservation && typeof raw.relevanceObservation === "object"
         ? raw.relevanceObservation

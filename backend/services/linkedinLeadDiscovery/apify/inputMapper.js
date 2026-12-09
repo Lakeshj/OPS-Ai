@@ -116,7 +116,8 @@ const buildActorInput = (spec = {}) => {
     };
   } else {
     const preferIntentFirst =
-      String(spec.sortBy || "recent").toLowerCase() === "relevant";
+      String(spec.sortBy || "recent").toLowerCase() === "relevant" ||
+      String(spec.searchStrategy || "").toLowerCase() === "buyer_priority";
     const search = buildSearchQuery(queries, { preferIntentFirst });
     input = {
       mode: "post-search",

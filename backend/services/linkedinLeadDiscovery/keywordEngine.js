@@ -10,6 +10,15 @@ const {
   SERVICE_CATEGORIES,
 } = require("./keywordLibrary");
 const { parseKeywordList } = require("./keywordList");
+const {
+  normalizeSearchStrategy,
+  prependBuyerPriorityVariants,
+} = require("./buyerPriorityVariants");
+const {
+  normalizeGeoMode,
+  applyGeographicSearchAllocation,
+  parseCountryList,
+} = require("./geography");
 
 const normalizeKey = (value) =>
   String(value || "")
@@ -203,14 +212,20 @@ const buildSearchQueries = ({
   leadLimitMode = "total",
   maxLeads = null,
   balanceCategories = true,
+  searchStrategy = "existing",
+  geoMode = "global",
+  priorityCountries = ["IN"],
+  indiaSharePercent = 70,
 } = {}) => {
   const selectedCategoryIds = resolveCategoryIds(categoryIds);
   const intents = resolveIntentIds(intentIds, intentExpansion === true);
+  const strategy = normalizeSearchStrategy(searchStrategy);
+  const geo = normalizeGeoMode(geoMode);
   const originals = [];
   const expanded = [];
   const matchedCategories = [];
   /** @type {Array<{categoryId: string|null, queries: string[]}>} */
-  const perCategoryLists = [];
+  let perCategoryLists = [];
 
   if (mode === "category" || mode === "discover_by_category") {
     for (const id of selectedCategoryIds) {
@@ -281,11 +296,30 @@ const buildSearchQueries = ({
     });
   }
 
+  // M13.2.14 — Buyer Priority prepends additive variants; masters remain.
+  let buyerPriorityVariantsAdded = 0;
+  if (strategy === "buyer_priority" && perCategoryLists.length) {
+    const before = perCategoryLists.reduce(
+      (n, e) => n + (e.queries?.length || 0),
+      0
+    );
+    perCategoryLists = prependBuyerPriorityVariants(perCategoryLists);
+    const after = perCategoryLists.reduce(
+      (n, e) => n + (e.queries?.length || 0),
+      0
+    );
+    buyerPriorityVariantsAdded = Math.max(0, after - before);
+  }
+
   const additionalCount = additionalParsed.length;
   const originalQueries = uniquePreserveOrder(originals);
   const expandedQueries = uniquePreserveOrder(expanded.map((e) => e.query));
   // Prefer originals first, then expansions not already covered.
+  // Buyer priority already reordered per-category lists (variants first).
   const combinedFlat = uniquePreserveOrder([
+    ...(strategy === "buyer_priority"
+      ? perCategoryLists.flatMap((e) => e.queries || [])
+      : []),
     ...originalQueries,
     ...expandedQueries,
   ]);
@@ -333,6 +367,22 @@ const buildSearchQueries = ({
     queries = truncated ? combinedFlat.slice(0, ceiling) : combinedFlat;
   }
 
+  // Geographic search allocation (location-oriented query suffixes only).
+  let geoAllocation = {
+    mode: geo,
+    indiaFocused: 0,
+    global: queries.length,
+  };
+  if (geo !== "global" && queries.length) {
+    const geoPlan = applyGeographicSearchAllocation(queries, {
+      geoMode: geo,
+      priorityCountries: parseCountryList(priorityCountries),
+      indiaSharePercent,
+    });
+    queries = geoPlan.queries;
+    geoAllocation = geoPlan.allocation;
+  }
+
   const limitPlan = allocateCategoryTargets({
     maxLeads: maxLeads != null ? maxLeads : 25,
     categoryIds: matchedCategories,
@@ -342,6 +392,10 @@ const buildSearchQueries = ({
   return {
     categoryIds: matchedCategories,
     intentIds: intents,
+    searchStrategy: strategy,
+    geoMode: geo,
+    geoAllocation,
+    buyerPriorityVariantsAdded,
     originalKeywords: originalQueries,
     expandedKeywords: expandedQueries.filter(
       (q) => !originalQueries.some((o) => normalizeKey(o) === normalizeKey(q))

@@ -583,6 +583,17 @@ export interface WorkflowNodeData {
   keywordOverrides?: Record<string, string[]>;
   publicationPeriod?: string;
   sortBy?: string;
+  qualificationMode?: string;
+  dedupePolicy?: string;
+  leadLimitMode?: string;
+  searchStrategy?: string;
+  geoMode?: string;
+  priorityCountries?: string[];
+  excludedBusinessMarkets?: string[];
+  indiaSharePercent?: number;
+  targetGenuineLeads?: number | null;
+  enableExtendedPublicationWindow?: boolean;
+  extendedPublicationPeriod?: string;
   maxResults?: number;
   maxQueries?: number;
   postUrl?: string;

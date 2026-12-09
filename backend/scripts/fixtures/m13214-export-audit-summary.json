@@ -1,0 +1,704 @@
+{
+  "byType": {
+    "schedule": 1,
+    "linkedinLeadDiscovery": 10,
+    "result": 10,
+    "dataEnrichment": 10,
+    "googleSheets": 10
+  },
+  "liSummary": [
+    {
+      "id": "linkedinLeadDiscovery-1796032915696",
+      "label": "LinkedIn Lead Discovery",
+      "categoryIds": [
+        "ai_visibility"
+      ],
+      "maxResults": 100,
+      "qualificationMode": "qualified",
+      "sortBy": "recent",
+      "publicationPeriod": "past-24h",
+      "dedupePolicy": "post",
+      "intentExpansion": false,
+      "excludeCount": 30,
+      "excludeSample": [
+        "Partnership",
+        "is hiring",
+        "we're hiring",
+        "we’re hiring",
+        "we are hiring"
+      ],
+      "additionalKeywords": [
+        "Looking for digital marketing"
+      ],
+      "dataProvider": "apify",
+      "apifyBillingMode": "paid",
+      "leadLimitMode": "per_category",
+      "searchStrategy": null
+    },
+    {
+      "id": "linkedinLeadDiscovery-1796708519286-0",
+      "label": "LinkedIn Lead Discovery",
+      "categoryIds": [
+        "performance_marketing"
+      ],
+      "maxResults": 100,
+      "qualificationMode": "qualified",
+      "sortBy": "recent",
+      "publicationPeriod": "past-24h",
+      "dedupePolicy": "post",
+      "intentExpansion": false,
+      "excludeCount": 30,
+      "excludeSample": [
+        "Partnership",
+        "is hiring",
+        "we're hiring",
+        "we’re hiring",
+        "we are hiring"
+      ],
+      "additionalKeywords": [
+        "Looking for digital marketing"
+      ],
+      "dataProvider": "apify",
+      "apifyBillingMode": "paid",
+      "leadLimitMode": "per_category",
+      "searchStrategy": null
+    },
+    {
+      "id": "linkedinLeadDiscovery-1796708772125",
+      "label": "LinkedIn Lead Discovery",
+      "categoryIds": [
+        "social_media_marketing"
+      ],
+      "maxResults": 100,
+      "qualificationMode": "qualified",
+      "sortBy": "recent",
+      "publicationPeriod": "past-24h",
+      "dedupePolicy": null,
+      "intentExpansion": false,
+      "excludeCount": 0,
+      "excludeSample": [],
+      "additionalKeywords": [],
+      "dataProvider": "apify",
+      "apifyBillingMode": "paid",
+      "leadLimitMode": "total",
+      "searchStrategy": null
+    },
+    {
+      "id": "linkedinLeadDiscovery-1796708788478",
+      "label": "LinkedIn Lead Discovery",
+      "categoryIds": [
+        "influencer_marketing"
+      ],
+      "maxResults": 100,
+      "qualificationMode": "qualified",
+      "sortBy": "recent",
+      "publicationPeriod": "past-24h",
+      "dedupePolicy": null,
+      "intentExpansion": false,
+      "excludeCount": 0,
+      "excludeSample": [],
+      "additionalKeywords": [],
+      "dataProvider": "apify",
+      "apifyBillingMode": "paid",
+      "leadLimitMode": null,
+      "searchStrategy": null
+    },
+    {
+      "id": "linkedinLeadDiscovery-1796708813405",
+      "label": "LinkedIn Lead Discovery",
+      "categoryIds": [
+        "website_design_development"
+      ],
+      "maxResults": 100,
+      "qualificationMode": "qualified",
+      "sortBy": "recent",
+      "publicationPeriod": "past-24h",
+      "dedupePolicy": null,
+      "intentExpansion": false,
+      "excludeCount": 0,
+      "excludeSample": [],
+      "additionalKeywords": [],
+      "dataProvider": "apify",
+      "apifyBillingMode": "paid",
+      "leadLimitMode": null,
+      "searchStrategy": null
+    },
+    {
+      "id": "linkedinLeadDiscovery-1796708820509",
+      "label": "LinkedIn Lead Discovery",
+      "categoryIds": [
+        "seo"
+      ],
+      "maxResults": 100,
+      "qualificationMode": "qualified",
+      "sortBy": "recent",
+      "publicationPeriod": "past-24h",
+      "dedupePolicy": null,
+      "intentExpansion": false,
+      "excludeCount": 0,
+      "excludeSample": [],
+      "additionalKeywords": [],
+      "dataProvider": "apify",
+      "apifyBillingMode": "paid",
+      "leadLimitMode": null,
+      "searchStrategy": null
+    },
+    {
+      "id": "linkedinLeadDiscovery-1796708833805",
+      "label": "LinkedIn Lead Discovery",
+      "categoryIds": [
+        "digital_marketing"
+      ],
+      "maxResults": 100,
+      "qualificationMode": "qualified",
+      "sortBy": "recent",
+      "publicationPeriod": "past-24h",
+      "dedupePolicy": null,
+      "intentExpansion": false,
+      "excludeCount": 0,
+      "excludeSample": [],
+      "additionalKeywords": [],
+      "dataProvider": "apify",
+      "apifyBillingMode": "paid",
+      "leadLimitMode": "per_category",
+      "searchStrategy": null
+    },
+    {
+      "id": "linkedinLeadDiscovery-1796708844269",
+      "label": "LinkedIn Lead Discovery",
+      "categoryIds": [
+        "branding_digital_pr"
+      ],
+      "maxResults": 100,
+      "qualificationMode": "qualified",
+      "sortBy": "recent",
+      "publicationPeriod": "past-24h",
+      "dedupePolicy": null,
+      "intentExpansion": false,
+      "excludeCount": 0,
+      "excludeSample": [],
+      "additionalKeywords": [],
+      "dataProvider": "apify",
+      "apifyBillingMode": "paid",
+      "leadLimitMode": null,
+      "searchStrategy": null
+    },
+    {
+      "id": "linkedinLeadDiscovery-1796708901317",
+      "label": "LinkedIn Lead Discovery",
+      "categoryIds": [
+        "b2b_lead_generation"
+      ],
+      "maxResults": 100,
+      "qualificationMode": "qualified",
+      "sortBy": "recent",
+      "publicationPeriod": "past-24h",
+      "dedupePolicy": null,
+      "intentExpansion": false,
+      "excludeCount": 0,
+      "excludeSample": [],
+      "additionalKeywords": [],
+      "dataProvider": "apify",
+      "apifyBillingMode": "paid",
+      "leadLimitMode": "per_category",
+      "searchStrategy": null
+    },
+    {
+      "id": "linkedinLeadDiscovery-1796708919821",
+      "label": "LinkedIn Lead Discovery",
+      "categoryIds": [
+        "general_agency_outsourcing"
+      ],
+      "maxResults": 100,
+      "qualificationMode": "qualified",
+      "sortBy": "recent",
+      "publicationPeriod": "past-24h",
+      "dedupePolicy": null,
+      "intentExpansion": false,
+      "excludeCount": 0,
+      "excludeSample": [],
+      "additionalKeywords": [],
+      "dataProvider": "apify",
+      "apifyBillingMode": "paid",
+      "leadLimitMode": "per_category",
+      "searchStrategy": null
+    }
+  ],
+  "enrich": [
+    {
+      "id": "dataEnrichment-1796039506745",
+      "label": "Data Enrichment",
+      "maxLeads": 50,
+      "profileDepth": "basic",
+      "provider": "apify",
+      "billing": "free",
+      "selectedFieldCount": 17,
+      "enrichMissingOnly": true
+    },
+    {
+      "id": "dataEnrichment-1796709016276",
+      "label": "Data Enrichment",
+      "maxLeads": 25,
+      "profileDepth": "basic",
+      "provider": "apify",
+      "billing": "free",
+      "selectedFieldCount": 17,
+      "enrichMissingOnly": true
+    },
+    {
+      "id": "dataEnrichment-1796709019829",
+      "label": "Data Enrichment",
+      "maxLeads": 25,
+      "profileDepth": "basic",
+      "provider": "apify",
+      "billing": "free",
+      "selectedFieldCount": 17,
+      "enrichMissingOnly": true
+    },
+    {
+      "id": "dataEnrichment-1796709022165",
+      "label": "Data Enrichment",
+      "maxLeads": 25,
+      "profileDepth": "basic",
+      "provider": "apify",
+      "billing": "free",
+      "selectedFieldCount": 17,
+      "enrichMissingOnly": true
+    },
+    {
+      "id": "dataEnrichment-1796709025164",
+      "label": "Data Enrichment",
+      "maxLeads": 25,
+      "profileDepth": "basic",
+      "provider": "apify",
+      "billing": "free",
+      "selectedFieldCount": 17,
+      "enrichMissingOnly": true
+    },
+    {
+      "id": "dataEnrichment-1796709057094",
+      "label": "Data Enrichment",
+      "maxLeads": 25,
+      "profileDepth": "basic",
+      "provider": "apify",
+      "billing": "free",
+      "selectedFieldCount": 17,
+      "enrichMissingOnly": true
+    },
+    {
+      "id": "dataEnrichment-1796709060022",
+      "label": "Data Enrichment",
+      "maxLeads": 25,
+      "profileDepth": "basic",
+      "provider": "apify",
+      "billing": "free",
+      "selectedFieldCount": 17,
+      "enrichMissingOnly": true
+    },
+    {
+      "id": "dataEnrichment-1796709063695",
+      "label": "Data Enrichment",
+      "maxLeads": 25,
+      "profileDepth": "basic",
+      "provider": "apify",
+      "billing": "free",
+      "selectedFieldCount": 17,
+      "enrichMissingOnly": true
+    },
+    {
+      "id": "dataEnrichment-1796709086917",
+      "label": "Data Enrichment",
+      "maxLeads": 25,
+      "profileDepth": "basic",
+      "provider": "apify",
+      "billing": "free",
+      "selectedFieldCount": 17,
+      "enrichMissingOnly": true
+    },
+    {
+      "id": "dataEnrichment-1796709096078",
+      "label": "Data Enrichment",
+      "maxLeads": 25,
+      "profileDepth": "basic",
+      "provider": "apify",
+      "billing": "free",
+      "selectedFieldCount": 17,
+      "enrichMissingOnly": true
+    }
+  ],
+  "sheets": [
+    {
+      "id": "googleSheets-1796307383576",
+      "label": "Google Sheets",
+      "sheetTitle": "AI Visibility – GEO / AEO / LLM SEO",
+      "matchKey": "LinkedIn Post URL",
+      "mapCount": 23,
+      "dateMaps": [
+        {
+          "header": "Execution Date",
+          "path": "executionDate",
+          "valueFormat": "date_only",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        },
+        {
+          "header": "Post Date",
+          "path": "publishedAt",
+          "valueFormat": "date_only",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        }
+      ],
+      "srNoPath": "serialNo"
+    },
+    {
+      "id": "googleSheets-1796709113516",
+      "label": "Google Sheets",
+      "sheetTitle": "SEO,GEO,AEO",
+      "matchKey": "LinkedIn Post URL",
+      "mapCount": 25,
+      "dateMaps": [
+        {
+          "header": "Execution Date",
+          "path": "executionDate",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        },
+        {
+          "header": "Post Date",
+          "path": "publishedAt",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        }
+      ],
+      "srNoPath": "serialNo"
+    },
+    {
+      "id": "googleSheets-1796709117222",
+      "label": "Google Sheets",
+      "sheetTitle": "Website Des & Dev. ",
+      "matchKey": "LinkedIn Post URL",
+      "mapCount": 25,
+      "dateMaps": [
+        {
+          "header": "Execution Date",
+          "path": "executionDate",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        },
+        {
+          "header": "Post Date",
+          "path": "publishedAt",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        }
+      ],
+      "srNoPath": "serialNo"
+    },
+    {
+      "id": "googleSheets-1796709119238",
+      "label": "Google Sheets",
+      "sheetTitle": "Influencer MKT",
+      "matchKey": "LinkedIn Post URL",
+      "mapCount": 25,
+      "dateMaps": [
+        {
+          "header": "Execution Date",
+          "path": "executionDate",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        },
+        {
+          "header": "Post Date",
+          "path": "publishedAt",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        }
+      ],
+      "srNoPath": "serialNo"
+    },
+    {
+      "id": "googleSheets-1796709121046",
+      "label": "Google Sheets",
+      "sheetTitle": "Social Media MKT",
+      "matchKey": "LinkedIn Post URL",
+      "mapCount": 25,
+      "dateMaps": [
+        {
+          "header": "Execution Date",
+          "path": "executionDate",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        },
+        {
+          "header": "Post Date",
+          "path": "publishedAt",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        }
+      ],
+      "srNoPath": "serialNo"
+    },
+    {
+      "id": "googleSheets-1796709123222",
+      "label": "Google Sheets",
+      "sheetTitle": "Performance Marketing",
+      "matchKey": "LinkedIn Post URL",
+      "mapCount": 25,
+      "dateMaps": [
+        {
+          "header": "Execution Date",
+          "path": "executionDate",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        },
+        {
+          "header": "Post Date",
+          "path": "publishedAt",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        }
+      ],
+      "srNoPath": "serialNo"
+    },
+    {
+      "id": "googleSheets-1796709126206",
+      "label": "Google Sheets",
+      "sheetTitle": "Digital Marketing",
+      "matchKey": "LinkedIn Post URL",
+      "mapCount": 25,
+      "dateMaps": [
+        {
+          "header": "Execution Date",
+          "path": "executionDate",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        },
+        {
+          "header": "Post Date",
+          "path": "publishedAt",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        }
+      ],
+      "srNoPath": "serialNo"
+    },
+    {
+      "id": "googleSheets-1796709264374",
+      "label": "Google Sheets",
+      "sheetTitle": "General Agency and outsourcing Opprt. ",
+      "matchKey": "LinkedIn Post URL",
+      "mapCount": 25,
+      "dateMaps": [
+        {
+          "header": "Execution Date",
+          "path": "executionDate",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        },
+        {
+          "header": "Post Date",
+          "path": "publishedAt",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        }
+      ],
+      "srNoPath": "serialNo"
+    },
+    {
+      "id": "googleSheets-1796709267470",
+      "label": "Google Sheets",
+      "sheetTitle": "B2B Lead & Outreach",
+      "matchKey": "LinkedIn Post URL",
+      "mapCount": 25,
+      "dateMaps": [
+        {
+          "header": "Execution Date",
+          "path": "executionDate",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        },
+        {
+          "header": "Post Date",
+          "path": "publishedAt",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        }
+      ],
+      "srNoPath": "serialNo"
+    },
+    {
+      "id": "googleSheets-1796709270806",
+      "label": "Google Sheets",
+      "sheetTitle": "Branding Digital PR & ORM",
+      "matchKey": "LinkedIn Post URL",
+      "mapCount": 25,
+      "dateMaps": [
+        {
+          "header": "Execution Date",
+          "path": "executionDate",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        },
+        {
+          "header": "Post Date",
+          "path": "publishedAt",
+          "valueFormat": "original",
+          "datePattern": "YYYY-MM-DD",
+          "timezone": ""
+        }
+      ],
+      "srNoPath": "serialNo"
+    }
+  ],
+  "results": [
+    {
+      "id": "result-1796034188027",
+      "label": "Result",
+      "sourceNodeId": null,
+      "dataKeys": [
+        "label",
+        "mapFrom",
+        "nodeType",
+        "available",
+        "libraryId",
+        "libraryCategory"
+      ]
+    },
+    {
+      "id": "result-1796709312237",
+      "label": "Result",
+      "sourceNodeId": null,
+      "dataKeys": [
+        "label",
+        "mapFrom",
+        "nodeType",
+        "available",
+        "libraryId",
+        "libraryCategory"
+      ]
+    },
+    {
+      "id": "result-1796709335693",
+      "label": "Result",
+      "sourceNodeId": null,
+      "dataKeys": [
+        "label",
+        "mapFrom",
+        "nodeType",
+        "available",
+        "libraryId",
+        "libraryCategory"
+      ]
+    },
+    {
+      "id": "result-1796709338606",
+      "label": "Result",
+      "sourceNodeId": null,
+      "dataKeys": [
+        "label",
+        "mapFrom",
+        "nodeType",
+        "available",
+        "libraryId",
+        "libraryCategory"
+      ]
+    },
+    {
+      "id": "result-1796709340422",
+      "label": "Result",
+      "sourceNodeId": null,
+      "dataKeys": [
+        "label",
+        "mapFrom",
+        "nodeType",
+        "available",
+        "libraryId",
+        "libraryCategory"
+      ]
+    },
+    {
+      "id": "result-1796709342286",
+      "label": "Result",
+      "sourceNodeId": null,
+      "dataKeys": [
+        "label",
+        "mapFrom",
+        "nodeType",
+        "available",
+        "libraryId",
+        "libraryCategory"
+      ]
+    },
+    {
+      "id": "result-1796709344005",
+      "label": "Result",
+      "sourceNodeId": null,
+      "dataKeys": [
+        "label",
+        "mapFrom",
+        "nodeType",
+        "available",
+        "libraryId",
+        "libraryCategory"
+      ]
+    },
+    {
+      "id": "result-1796709345861",
+      "label": "Result",
+      "sourceNodeId": null,
+      "dataKeys": [
+        "label",
+        "mapFrom",
+        "nodeType",
+        "available",
+        "libraryId",
+        "libraryCategory"
+      ]
+    },
+    {
+      "id": "result-1796709402149",
+      "label": "Result",
+      "sourceNodeId": null,
+      "dataKeys": [
+        "label",
+        "mapFrom",
+        "nodeType",
+        "available",
+        "libraryId",
+        "libraryCategory"
+      ]
+    },
+    {
+      "id": "result-1796709405285",
+      "label": "Result",
+      "sourceNodeId": null,
+      "dataKeys": [
+        "label",
+        "mapFrom",
+        "nodeType",
+        "available",
+        "libraryId",
+        "libraryCategory"
+      ]
+    }
+  ],
+  "dangling": []
+}
