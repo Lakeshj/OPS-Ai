@@ -1995,28 +1995,46 @@ function WorkflowCanvasInner({
     [pushHistory, setNodes, invalidateEditorCache]
   );
 
-  const duplicateSelection = useCallback(() => {
-    if (selectedIds.size === 0) {
-      toast.error("Select nodes to duplicate");
-      return;
-    }
-    pushHistory("Duplicate node");
-    const snap = duplicateSnapshot(nodes, edges, selectedIds);
-    setNodes((prev) => [...prev, ...snap.nodes]);
-    setEdges((prev) => [...prev, ...snap.edges]);
-    setSelectedIds(new Set(snap.nodes.map((n) => n.id)));
-    toast.success("Duplicated");
-  }, [selectedIds, nodes, edges, pushHistory, setNodes, setEdges]);
+  const duplicateSelection = useCallback(
+    (explicitIds?: Iterable<string> | string) => {
+      const ids =
+        typeof explicitIds === "string"
+          ? new Set([explicitIds])
+          : explicitIds
+            ? new Set(Array.from(explicitIds))
+            : selectedIds;
+      if (ids.size === 0) {
+        toast.error("Select nodes to duplicate");
+        return;
+      }
+      pushHistory("Duplicate node");
+      const snap = duplicateSnapshot(nodes, edges, ids);
+      setNodes((prev) => [...prev, ...snap.nodes]);
+      setEdges((prev) => [...prev, ...snap.edges]);
+      setSelectedIds(new Set(snap.nodes.map((n) => n.id)));
+      toast.success("Duplicated");
+    },
+    [selectedIds, nodes, edges, pushHistory, setNodes, setEdges]
+  );
 
-  const copySelection = useCallback(async () => {
-    if (selectedIds.size === 0) {
-      toast.error("Select nodes to copy");
-      return;
-    }
-    const snap = serializeSelection(nodes, edges, selectedIds);
-    await writeClipboard(snap);
-    toast.success("Copied to clipboard");
-  }, [selectedIds, nodes, edges]);
+  const copySelection = useCallback(
+    async (explicitIds?: Iterable<string> | string) => {
+      const ids =
+        typeof explicitIds === "string"
+          ? new Set([explicitIds])
+          : explicitIds
+            ? new Set(Array.from(explicitIds))
+            : selectedIds;
+      if (ids.size === 0) {
+        toast.error("Select nodes to copy");
+        return;
+      }
+      const snap = serializeSelection(nodes, edges, ids);
+      await writeClipboard(snap);
+      toast.success("Copied to clipboard");
+    },
+    [selectedIds, nodes, edges]
+  );
 
   const pasteSelection = useCallback(async () => {
     const snap = await readClipboard();
@@ -2462,8 +2480,18 @@ function WorkflowCanvasInner({
           selectedIdRef.current = nodeId;
           deleteSelected();
         },
-        onDuplicate: duplicateSelection,
-        onCopy: () => void copySelection(),
+        // Context-menu / node toolbar: duplicate THIS node even if canvas
+        // selection was cleared when the menu opened.
+        onDuplicate: () => {
+          setSelected(nodeId);
+          selectedIdRef.current = nodeId;
+          duplicateSelection(nodeId);
+        },
+        onCopy: () => {
+          setSelected(nodeId);
+          selectedIdRef.current = nodeId;
+          void copySelection(nodeId);
+        },
         onRename: () => {
           const node = nodes.find((n) => n.id === nodeId);
           setRenameDraft(String(node?.data?.label || ""));

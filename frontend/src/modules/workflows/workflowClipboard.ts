@@ -64,11 +64,65 @@ export const pasteSnapshot = (
     idMap.set(n.id, `${n.type || "node"}-${ts}-${i}`);
   });
 
+  const remapNodeDataReferences = (
+    data: WorkflowNodeData,
+    map: Map<string, string>
+  ): WorkflowNodeData & { _dependencyNotes?: string[] } => {
+    const next: WorkflowNodeData & { _dependencyNotes?: string[] } = {
+      ...data,
+    };
+    const notes: string[] = [];
+    const remapIdField = (field: keyof WorkflowNodeData) => {
+      const raw = next[field];
+      if (typeof raw !== "string" || !raw) return;
+      if (map.has(raw)) {
+        (next as Record<string, unknown>)[field as string] = map.get(raw);
+      } else {
+        notes.push(
+          `${String(field)} still points to ${raw} (outside duplicated set — reconnect if needed)`
+        );
+      }
+    };
+    remapIdField("apifyInheritFromNodeId" as keyof WorkflowNodeData);
+    if (typeof next.mapFrom === "string" && next.mapFrom) {
+      let rewritten = next.mapFrom;
+      for (const [oldId, newId] of map.entries()) {
+        if (rewritten.includes(oldId)) {
+          rewritten = rewritten.split(oldId).join(newId);
+        }
+      }
+      if (rewritten !== next.mapFrom) {
+        next.mapFrom = rewritten;
+      }
+    }
+    // Remap expression-like string fields that embed node ids from the duplicated set.
+    for (const [key, value] of Object.entries(next)) {
+      if (typeof value !== "string") continue;
+      if (key === "mapFrom" || key === "apifyInheritFromNodeId") continue;
+      if (!value.includes("{{") && !value.includes("steps.")) continue;
+      let rewritten = value;
+      for (const [oldId, newId] of map.entries()) {
+        if (rewritten.includes(oldId)) {
+          rewritten = rewritten.split(oldId).join(newId);
+        }
+      }
+      if (rewritten !== value) {
+        (next as Record<string, unknown>)[key] = rewritten;
+      }
+    }
+    if (notes.length) next._dependencyNotes = notes;
+    return next;
+  };
+
   const nodes = snapshot.nodes.map((n) => {
     const newId = idMap.get(n.id)!;
     if (isSwitchNode(n)) {
       const { node, ruleIdMap } = preparePastedSwitchNode(n, newId);
       ruleIdMaps.set(n.id, ruleIdMap);
+      const remapped = remapNodeDataReferences(
+        node.data as WorkflowNodeData,
+        idMap
+      );
       return {
         ...node,
         position: {
@@ -77,12 +131,16 @@ export const pasteSnapshot = (
         },
         selected: true,
         data: {
-          ...node.data,
+          ...remapped,
           runStatus: undefined,
           runPreview: undefined,
         },
       };
     }
+    const remapped = remapNodeDataReferences(
+      (n.data || {}) as WorkflowNodeData,
+      idMap
+    );
     return {
       ...n,
       id: newId,
@@ -92,7 +150,7 @@ export const pasteSnapshot = (
       },
       selected: true,
       data: {
-        ...n.data,
+        ...remapped,
         runStatus: undefined,
         runPreview: undefined,
         pinned: undefined,

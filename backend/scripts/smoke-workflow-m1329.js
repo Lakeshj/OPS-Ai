@@ -45,7 +45,8 @@ const check = async (name, fn) => {
     const byHeader = Object.fromEntries(
       SOCIALCHAMPS_MANDATORY_MAPPINGS.map((m) => [m.header, m])
     );
-    assert.equal(byHeader["Sr. No."].path, "serialNo");
+    // M13.2.14A: recommended Sr. No. uses tab-local sheetDisplaySerial (registry serialNo preserved).
+    assert.equal(byHeader["Sr. No."].path, "sheetDisplaySerial");
     assert.equal(byHeader["Unique ID"].path, "leadId");
     assert.equal(byHeader["Execution Date"].path, "executionDate");
     assert.equal(byHeader["Execution Date"].datePattern, "YYYY-MM-DD");

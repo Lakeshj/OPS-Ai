@@ -52,12 +52,20 @@ const SELLER_PROMO_RE = [
   /\b(?:check out|explore) our (?:services?|offerings?|packages?|portfolio)\b/i,
   /\b(?:let'?s connect).{0,60}\b(?:if you need|for your (?:brand|marketing|growth))\b/i,
   /\bgrowth partner for your (?:brand|business)\b/i,
-  // Freelancer / agency selling capacity
-  /\b(?:freelance(?:r)?|open for (?:work|projects?)|for hire)\b.{0,80}\b(?:clients?|projects?|brands?)\b/i,
+  // Freelancer / agency selling capacity (do not match buyers seeking freelancers)
+  /\b(?:(?:i(?:'| a)m (?:a |an )?)?freelance(?:r)? (?:available|for hire)|open for (?:work|projects?)|available for (?:new )?projects?)\b.{0,80}\b(?:clients?|projects?|brands?)\b/i,
   /\b(?:i(?:'| a)m (?:a |an )?(?:freelancer|consultant|marketer))\b.{0,80}\b(?:looking for|seeking|available)\b/i,
   /\b(?:my (?:agency|services?) (?:can|will)|as an? (?:agency|freelancer) (?:we|i) (?:offer|provide|help))\b/i,
   /\b(?:drop (?:a |your )?comment|comment (?:below|yes)|like (?:and|&) (?:share|comment)|tag (?:a|someone)|follow for more)\b/i,
   /\b(?:why (?:choose|businesses choose) (?:us|our))\b/i,
+  // M13.2.14A — outsourcing vendors / link-building / FAQ promos / staffing sellers
+  /\b(?:outsource (?:your|to us)|outsourcing (?:support|services?|solutions?) (?:for|to) (?:your|businesses|companies|brands))\b/i,
+  /\b(?:link[- ]building|guest post(?:ing)?|dofollow|niche edits?)\b.{0,50}\b(?:services?|packages?|available|pricing|order)\b/i,
+  /\b(?:available for (?:new )?projects?|open for (?:new )?projects?|taking (?:on )?projects?)\b/i,
+  /\b(?:faqs?|frequently asked).{0,40}\b(?:outsourcing|our services?|why (?:us|outsource))\b/i,
+  /\b(?:remote staffing|staff augmentation|hire (?:our|dedicated) (?:developers?|team|resources?))\b/i,
+  /\b(?:partner marketing|channel partner).{0,60}\b(?:we (?:offer|provide|help)|our (?:platform|solution|program))\b/i,
+  /\b(?:digital marketing agency|seo agency|performance agency)\b.{0,80}\b(?:we (?:are|help|offer|provide)|our (?:clients?|team|services?))\b/i,
 ];
 
 /** Quoted / reshared buyer asks that are not the author's own requirement. */
@@ -207,10 +215,16 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
 
   // Client-acquisition sellers often reuse buyer phrasing
   // ("looking for brands that need a digital marketing agency").
-  const clientAcquisitionSeller =
-    /\b(?:looking for|seeking|want|need)\b.{0,50}\b(?:new )?(?:clients?|brands?|customers?)\b/i.test(
+  // Do not treat "need … agency … client work" partnerships as client acquisition.
+  const seekingExternalVendor =
+    /\b(?:looking for|seeking|need|want)\b.{0,60}\b(?:an? )?(?:agency|partner|freelancer|consultant|vendor|provider)\b/i.test(
       contentOnly
-    ) ||
+    );
+  const clientAcquisitionSeller =
+    (!seekingExternalVendor &&
+      /\b(?:looking for|seeking|want|need)\b.{0,50}\b(?:new )?(?:clients?|brands?|customers?)\b/i.test(
+        contentOnly
+      )) ||
     /\b(?:taking on|onboarding|available for|accepting)\b.{0,40}\b(?:new )?(?:clients?|projects?)\b/i.test(
       contentOnly
     ) ||
@@ -219,15 +233,19 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
     ) ||
     /\bour (?:agency|services?|solutions?|packages?)\b.{0,60}\b(?:offer|help|deliver|provide)\b/i.test(
       contentOnly
+    ) ||
+    /\b(?:outsource (?:your|to us)|link[- ]building|guest post(?:ing)?|remote staffing|staff augmentation)\b/i.test(
+      contentOnly
     );
 
   // Mixed: strong seller promo without separate buyer ask → exclude.
-  // M13.2.14: seller + client-acquisition framing must not win as direct_buyer
+  // M13.2.14/14A: seller / client-acquisition framing must not win as direct_buyer
   // merely because the same sentence also matches "looking for … agency".
   const hasStrongBuyer =
     (direct.n > 0 || genuineOutsource) &&
     quoted.n === 0 &&
-    !(seller.n >= 1 && clientAcquisitionSeller && !genuineOutsource);
+    !(seller.n >= 1 && !genuineOutsource) &&
+    !(clientAcquisitionSeller && !genuineOutsource);
   const hasAnyBuyer =
     direct.n > 0 ||
     indirect.n > 0 ||

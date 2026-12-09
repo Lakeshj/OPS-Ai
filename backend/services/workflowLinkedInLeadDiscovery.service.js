@@ -492,6 +492,9 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
     geoMode: data.geoMode || "global",
     excludedBusinessMarkets: data.excludedBusinessMarkets || [],
     targetGenuineLeads: data.targetGenuineLeads || null,
+    enableExtendedPublicationWindow:
+      data.enableExtendedPublicationWindow === true,
+    extendedPublicationPeriod: data.extendedPublicationPeriod || "past-week",
     live: data.live === true,
     useFixtures,
     inputItems,
@@ -500,6 +503,16 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
     credentialId: data.apifyCredentialId,
     credential: apifyCredential,
     billingMode: data.apifyBillingMode || "free",
+    workspaceId: String(
+      context?.workspaceId || context?.workspace?.id || ""
+    ).trim(),
+    workflowRunId: String(
+      context?.runId ||
+        context?.currentRunId ||
+        context?.run?.id ||
+        context?.executionId ||
+        ""
+    ).trim(),
     apifyClient: context?.apifyClient,
     fetchImpl: context?.apifyFetchImpl || context?.fetchImpl,
     ...nativeSpec,
@@ -635,13 +648,39 @@ const wrapResult = async (
         const kept = [];
         for (const row of annotated) {
           const decision = shouldExcludeByBusinessMarket(row, excludedMarkets);
+          const geo = decision.geography || row.geography;
+          const next = {
+            ...row,
+            geography: geo,
+            reviewRequired:
+              row.reviewRequired === true || decision.reviewRequired === true,
+            marketExclusion: {
+              exclude: decision.exclude === true,
+              reason: decision.reason || null,
+              reviewRequired: decision.reviewRequired === true,
+              stage: "discovery",
+            },
+            _meta: {
+              ...(row._meta && typeof row._meta === "object" ? row._meta : {}),
+              excludedBusinessMarkets: excludedMarkets,
+            },
+          };
           if (decision.exclude) {
             excludedByMarket += 1;
+            // Keep evidence in diagnostics path via providerMeta; drop from sales output.
             continue;
           }
-          kept.push(row);
+          kept.push(next);
         }
         annotated = kept;
+      } else {
+        annotated = annotated.map((row) => ({
+          ...row,
+          _meta: {
+            ...(row._meta && typeof row._meta === "object" ? row._meta : {}),
+            excludedBusinessMarkets: excludedMarkets,
+          },
+        }));
       }
       items = annotated.map((row) => ({ json: row }));
     } catch (_) {

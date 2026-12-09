@@ -205,6 +205,7 @@ const enrichItems = async ({
     estimatedChargeUsd: 0,
     creditsConsumed: null,
     creditsAvailable: null,
+    marketExcluded: 0,
     beforeCompleteness: { filled: 0, total: 0, percent: 0 },
     afterCompleteness: { filled: 0, total: 0, percent: 0 },
     errors: [],
@@ -714,6 +715,32 @@ const enrichItems = async ({
       }
 
       const afterItem = merged.item;
+      // M13.2.14A — re-evaluate excluded business markets after enrichment
+      // may have added company/author location. Does not drop the record;
+      // stamps marketExclusion for downstream Filter / sales routing.
+      try {
+        const excluded =
+          afterItem?._meta?.excludedBusinessMarkets ||
+          base?._meta?.excludedBusinessMarkets ||
+          [];
+        if (Array.isArray(excluded) && excluded.length) {
+          const {
+            reevaluateMarketEligibility,
+          } = require("../linkedinLeadDiscovery/geography");
+          const re = reevaluateMarketEligibility(afterItem, excluded);
+          afterItem.geography = re.geography;
+          afterItem.marketExclusion = re.marketExclusion;
+          if (re.reviewRequired) afterItem.reviewRequired = true;
+          if (re.marketExclusion?.exclude) {
+            afterItem.salesOutputEligible = false;
+            itemStatus.marketExcluded = true;
+            itemStatus.marketExclusionReason = re.marketExclusion.reason;
+            report.marketExcluded = (report.marketExcluded || 0) + 1;
+          }
+        }
+      } catch {
+        /* market re-eval must not break enrichment */
+      }
       afterItem.enrichmentStatus = itemStatus.status;
       afterItem.enrichmentDetail = itemStatus;
       const priorMeta =

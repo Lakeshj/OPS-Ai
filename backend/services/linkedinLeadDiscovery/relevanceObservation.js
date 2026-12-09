@@ -215,14 +215,25 @@ const annotateDuplicateRequirementSuspects = (rows) => {
 
     if (contentKey && contentKey.length >= 40) {
       const prior = seenContent.get(contentKey);
-      if (prior && prior.authorKey && prior.authorKey !== authorKey) {
-        identicalContentRepostSuspect = true;
-        reviewRequired = true;
-        reviewFlag = reviewFlag || "identical_content_repost_suspect";
-        relevanceReason = relevanceReason
-          ? `${relevanceReason}; identical content across different authors (suspected repost)`
-          : "Identical content across different authors (suspected repost)";
-      } else if (!prior) {
+      if (prior) {
+        if (prior.authorKey && authorKey && prior.authorKey === authorKey) {
+          // Same author + identical normalized content, different post URLs
+          // (One Lead Per Post keeps both; flag for review — M13.2.14A).
+          duplicateRequirementSuspect = true;
+          reviewRequired = true;
+          reviewFlag = reviewFlag || "duplicate_requirement_suspect";
+          relevanceReason = relevanceReason
+            ? `${relevanceReason}; duplicate requirement suspect (same author + identical content)`
+            : "Duplicate requirement suspect (same author + identical content)";
+        } else if (prior.authorKey && prior.authorKey !== authorKey) {
+          identicalContentRepostSuspect = true;
+          reviewRequired = true;
+          reviewFlag = reviewFlag || "identical_content_repost_suspect";
+          relevanceReason = relevanceReason
+            ? `${relevanceReason}; identical content across different authors (suspected repost)`
+            : "Identical content across different authors (suspected repost)";
+        }
+      } else {
         seenContent.set(contentKey, { authorKey });
       }
     }

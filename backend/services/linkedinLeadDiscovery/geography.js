@@ -150,23 +150,90 @@ const shouldExcludeByBusinessMarket = (row, excludedMarkets = []) => {
   if (!excluded.length) {
     return { exclude: false, reason: null };
   }
-  const geo = row.geography || annotateGeography(row).geography;
-  const conf = geo.locationConfidence;
-  if (conf === "unknown") {
-    return { exclude: false, reason: "unknown_location_retained" };
+  const geo = {
+    ...(row.geography || annotateGeography(row).geography),
+  };
+  const authorInExcluded =
+    geo.authorCountry && excluded.includes(geo.authorCountry);
+  const businessInExcluded =
+    geo.businessCountry && excluded.includes(geo.businessCountry);
+  const projectInExcluded =
+    geo.projectCountry && excluded.includes(geo.projectCountry);
+
+  geo.authorInExcludedMarket = Boolean(authorInExcluded);
+  geo.configuredExcludedMarkets = excluded;
+
+  // Author location alone never hard-excludes (may be remote author for IN/global buyer).
+  if (authorInExcluded && !businessInExcluded && !projectInExcluded) {
+    return {
+      exclude: false,
+      reason: "author_excluded_market_review_only",
+      reviewRequired: true,
+      geography: {
+        ...geo,
+        marketStatus: "author_in_excluded_market_review",
+      },
+    };
   }
+
+  const conf = geo.locationConfidence;
+  if (conf === "unknown" && !businessInExcluded && !projectInExcluded) {
+    return { exclude: false, reason: "unknown_location_retained", geography: geo };
+  }
+
   const market = geo.businessCountry || geo.projectCountry;
-  if (market && excluded.includes(market) && conf !== "unknown") {
-    // Require medium+ confidence and not author-only.
-    if (geo.businessCountry || geo.projectCountry) {
-      return {
-        exclude: true,
-        reason: `excluded_business_market:${market}`,
-        geography: geo,
-      };
-    }
+  if (
+    market &&
+    excluded.includes(market) &&
+    (businessInExcluded || projectInExcluded) &&
+    conf !== "unknown"
+  ) {
+    return {
+      exclude: true,
+      reason: `excluded_business_market:${market}`,
+      geography: {
+        ...geo,
+        marketStatus: "excluded_business_or_project_market",
+      },
+    };
   }
   return { exclude: false, reason: null, geography: geo };
+};
+
+/**
+ * Re-evaluate market eligibility after enrichment may have added company/author location.
+ * Pure — caller decides whether to drop from sales output.
+ */
+const reevaluateMarketEligibility = (row, excludedMarkets = []) => {
+  const annotated = {
+    ...row,
+    ...annotateGeography(row),
+  };
+  // Prefer enriched company location over sparse discovery evidence.
+  if (row?.company?.location || row?.author?.location) {
+    annotated.geography = annotateGeography({
+      ...row,
+      content: row.content,
+      author: row.author,
+      company: row.company,
+    }).geography;
+  }
+  const decision = shouldExcludeByBusinessMarket(
+    annotated,
+    excludedMarkets
+  );
+  return {
+    ...annotated,
+    geography: decision.geography || annotated.geography,
+    marketExclusion: {
+      exclude: decision.exclude === true,
+      reason: decision.reason || null,
+      reviewRequired: decision.reviewRequired === true,
+      stage: "post_enrichment",
+    },
+    reviewRequired:
+      annotated.reviewRequired === true || decision.reviewRequired === true,
+  };
 };
 
 /**
@@ -231,6 +298,7 @@ module.exports = {
   parseCountryList,
   annotateGeography,
   shouldExcludeByBusinessMarket,
+  reevaluateMarketEligibility,
   applyGeographicSearchAllocation,
   detectCountryMentions,
 };

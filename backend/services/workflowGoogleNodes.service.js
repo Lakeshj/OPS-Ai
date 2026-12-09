@@ -21,6 +21,9 @@ const {
   formatMappedValue,
   patternToSheetsNumberFormat,
 } = require("./sheetsValueFormat");
+const {
+  allocateSheetDisplaySerials,
+} = require("./sheetSequence/store");
 
 const GSC_ROW_MAX = 5000;
 const GSC_RETURN_ALL_MAX = 10000;
@@ -32,6 +35,105 @@ const SHEETS_ROW_MAX = 10000;
 const interpolateFn = (template, ctx) => {
   const { interpolate } = require("./workflowNodes.service");
   return interpolate(template, ctx);
+};
+
+const mappingsUseSheetDisplaySerial = (mappings) =>
+  (Array.isArray(mappings) ? mappings : []).some((m) => {
+    const path = String(m?.path || "").trim();
+    return path === "sheetDisplaySerial" || path === "sheet_display_serial";
+  });
+
+const stampSheetDisplaySerial = (item, value) => {
+  if (item && typeof item === "object" && !Array.isArray(item) && "json" in item) {
+    return {
+      ...item,
+      json: {
+        ...(item.json && typeof item.json === "object" ? item.json : {}),
+        sheetDisplaySerial: value,
+      },
+    };
+  }
+  if (item && typeof item === "object") {
+    return { ...item, sheetDisplaySerial: value };
+  }
+  return { sheetDisplaySerial: value };
+};
+
+/**
+ * Assign tab-local display serials for appends; preserve existing Sr. No. on update.
+ * Only activates when a column mapping path is sheetDisplaySerial.
+ */
+const prepareItemsWithSheetDisplaySerials = async ({
+  writeItems,
+  mappings,
+  workspaceId,
+  spreadsheetId,
+  sheet,
+  existingValues = [],
+  headers = [],
+  hasHeaderRow = true,
+  existingIndexByKey = null,
+  resolveMatchKey = null,
+} = {}) => {
+  if (!mappingsUseSheetDisplaySerial(mappings) || !writeItems?.length) {
+    return { items: writeItems, allocated: 0, preserved: 0 };
+  }
+  const srHeaderIndex = (headers || []).findIndex((h) => {
+    const key = normalizeHeaderKey(h).replace(/[^a-z0-9]/g, "");
+    return key === "srno" || key === "serialno" || key === "sno";
+  });
+  const dataStart = hasHeaderRow ? 1 : 0;
+  let appendCount = 0;
+  const plan = writeItems.map((it) => {
+    const matchKey =
+      typeof resolveMatchKey === "function" ? resolveMatchKey(it) : null;
+    const sheetRowIndex =
+      matchKey && existingIndexByKey?.has(matchKey)
+        ? existingIndexByKey.get(matchKey)
+        : null;
+    if (sheetRowIndex != null && sheetRowIndex >= dataStart) {
+      const existingRow = existingValues[sheetRowIndex] || [];
+      let existingSerial = null;
+      if (srHeaderIndex >= 0) {
+        const raw = existingRow[srHeaderIndex];
+        const n = Number(String(raw == null ? "" : raw).replace(/^'/, "").trim());
+        if (Number.isFinite(n) && n > 0) existingSerial = n;
+      }
+      return { it, mode: "preserve", serial: existingSerial };
+    }
+    appendCount += 1;
+    return { it, mode: "allocate", serial: null };
+  });
+
+  let nextSerial = null;
+  let allocated = 0;
+  let preserved = 0;
+  if (appendCount > 0) {
+    const alloc = await allocateSheetDisplaySerials({
+      workspaceId,
+      spreadsheetId,
+      sheet,
+      count: appendCount,
+    });
+    nextSerial = alloc.first;
+  }
+
+  const items = plan.map((entry) => {
+    if (entry.mode === "preserve" && entry.serial != null) {
+      preserved += 1;
+      return stampSheetDisplaySerial(entry.it, entry.serial);
+    }
+    if (entry.mode === "preserve" && entry.serial == null) {
+      // Matched row without readable Sr. No. — leave absent so update keeps cell.
+      return entry.it;
+    }
+    const serial = nextSerial;
+    nextSerial += 1;
+    allocated += 1;
+    return stampSheetDisplaySerial(entry.it, serial);
+  });
+
+  return { items, allocated, preserved };
 };
 
 const itemPayload = (item) => {
@@ -2739,9 +2841,20 @@ const runSheets = async (node, context, item, allItems) => {
           range,
         });
       }
+      const stamped = await prepareItemsWithSheetDisplaySerials({
+        writeItems,
+        mappings: columnMappings,
+        workspaceId: context.workspaceId,
+        spreadsheetId,
+        sheet,
+        existingValues,
+        headers,
+        hasHeaderRow,
+      });
+      const appendWriteItems = stamped.items;
       const values = hasHeaderRow
         ? dataMatrixForHeaders(
-            writeItems,
+            appendWriteItems,
             headers,
             columnMappings,
             valueInputMode,
@@ -2749,7 +2862,7 @@ const runSheets = async (node, context, item, allItems) => {
             { overwriteEmpty: true }
           )
         : itemsToMatrix(
-            writeItems,
+            appendWriteItems,
             false,
             parseList(data.columnOrder),
             matrixOpts
@@ -2766,6 +2879,7 @@ const runSheets = async (node, context, item, allItems) => {
         lastOccupiedRowIndex: findLastOccupiedRowIndex(existingValues),
         rowsToAppend: values.length,
         headersCount: headers.length,
+        sheetDisplaySerialAllocated: stamped.allocated || 0,
       });
       const appendResult = await appendRowsAtTableEnd({
         credentialId,
@@ -2978,6 +3092,42 @@ const runSheets = async (node, context, item, allItems) => {
         inputCount: writeItems.length,
       });
 
+      const resolveIncomingMatchKey = (it) => {
+        const payload = itemPayload(it) || {};
+        let matchRaw;
+        if (matchMapping?.source === "expression") {
+          matchRaw = expr(matchMapping.expression || "", context, it);
+        } else if (matchMapping?.source === "static") {
+          matchRaw = matchMapping.staticValue;
+        } else {
+          matchRaw = getPathValue(payload, matchPath || matchColumn);
+        }
+        return String(
+          matchRaw == null ? "" : toSheetCell(matchRaw, { valueInputMode: "RAW" })
+        ).trim();
+      };
+
+      const stampedBundle = await prepareItemsWithSheetDisplaySerials({
+        writeItems,
+        mappings: effectiveMappings,
+        workspaceId: context.workspaceId,
+        spreadsheetId,
+        sheet,
+        existingValues,
+        headers,
+        hasHeaderRow,
+        existingIndexByKey,
+        resolveMatchKey: resolveIncomingMatchKey,
+      });
+      const serialReadyItems = stampedBundle.items;
+      if (stampedBundle.allocated || stampedBundle.preserved) {
+        logSheets("sheet_display_serial", {
+          ...diagBase,
+          allocated: stampedBundle.allocated,
+          preserved: stampedBundle.preserved,
+        });
+      }
+
       const toAppend = [];
       let updated = 0;
       let unchanged = 0;
@@ -2991,7 +3141,7 @@ const runSheets = async (node, context, item, allItems) => {
       const cellEqual = (a, b) =>
         String(a == null ? "" : a).trim() === String(b == null ? "" : b).trim();
 
-      for (const it of writeItems) {
+      for (const it of serialReadyItems) {
         const payload = itemPayload(it) || {};
         let matchRaw;
         if (matchMapping?.source === "expression") {

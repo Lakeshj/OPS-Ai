@@ -42,7 +42,10 @@ const LEGACY_COMPAT_PATHS = Object.freeze([
   "qualifiedLead",
   "leadId",
   "serialNo",
+  "sheetDisplaySerial",
   "reviewFlag",
+  "salesOutputEligible",
+  "marketExclusion",
   "relevanceStatus",
   "relevanceReason",
   "buyerIntentEvidence",
@@ -61,7 +64,9 @@ const LEGACY_COMPAT_PATHS = Object.freeze([
 
 /** Recommended SocialChamps mandatory spreadsheet field mappings (display only). */
 const SOCIALCHAMPS_MANDATORY_MAPPINGS = Object.freeze([
-  { header: "Sr. No.", path: "serialNo", valueFormat: "original", treatAsText: true },
+  // Tab-local display sequence (independent of registry serialNo). Existing saved
+  // workflows keep their mapped path until manually updated.
+  { header: "Sr. No.", path: "sheetDisplaySerial", valueFormat: "original", treatAsText: true },
   { header: "Unique ID", path: "leadId", valueFormat: "original", treatAsText: true },
   {
     header: "Execution Date",

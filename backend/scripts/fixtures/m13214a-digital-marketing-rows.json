@@ -1,0 +1,180 @@
+{
+  "description": "M13.2.14A production-shaped Digital Marketing sheet rows 14–27 (Dec 9 2026). Synthetic IDs only — content paraphrased from audit descriptions; no fabricated live LinkedIn URLs.",
+  "sheetTab": "Digital Marketing",
+  "executionApprox": "2026-12-09T06:06:00.000Z",
+  "rows": [
+    {
+      "fixtureId": "dm-14",
+      "sheetRow": 14,
+      "expectedClass": "genuine",
+      "content": "Looking for an end-to-end digital marketing agency covering SEO, social media, performance marketing, creative services and reporting. Cloud Dhobi brand needs a full-service partner.",
+      "author": { "name": "Cloud Dhobi Contact", "headline": "Founder", "location": "India" },
+      "company": { "name": "Cloud Dhobi" }
+    },
+    {
+      "fixtureId": "dm-15",
+      "sheetRow": 15,
+      "expectedClass": "genuine",
+      "content": "Our sports organization is seeking an experienced agency for social media management and SEO. Please share relevant portfolios.",
+      "author": { "name": "Sports Org Lead", "headline": "Marketing Lead", "location": "" },
+      "company": { "name": "Sports Organization" },
+      "note": "Requirement clear; requesting business still needs verification."
+    },
+    {
+      "fixtureId": "dm-16",
+      "sheetRow": 16,
+      "expectedClass": "irrelevant",
+      "content": "Freelance digital marketer available for projects and new clients. DM me if you need SEO or social media help.",
+      "author": { "name": "Freelance Marketer", "headline": "Freelance Digital Marketer" }
+    },
+    {
+      "fixtureId": "dm-17",
+      "sheetRow": 17,
+      "expectedClass": "genuine",
+      "content": "Education business seeking an agency to manage Google Ads and admissions campaigns for the upcoming intake.",
+      "author": { "name": "Education Ops", "headline": "Admissions", "location": "India" },
+      "company": { "name": "Education Business" },
+      "note": "Requirement clear; requesting business still needs verification."
+    },
+    {
+      "fixtureId": "dm-18",
+      "sheetRow": 18,
+      "expectedClass": "irrelevant",
+      "content": "Outsource Asia — we provide digital marketing support for global brands. Outsource your marketing to us today.",
+      "author": { "name": "Outsource Asia", "headline": "Digital Marketing Support" }
+    },
+    {
+      "fixtureId": "dm-19",
+      "sheetRow": 19,
+      "expectedClass": "irrelevant",
+      "content": "FAQ: Why outsource with Blueprint Business Solutions? Frequently asked questions about our outsourcing services for businesses.",
+      "author": { "name": "Blueprint Business Solutions", "headline": "Outsourcing" }
+    },
+    {
+      "fixtureId": "dm-20",
+      "sheetRow": 20,
+      "expectedClass": "irrelevant",
+      "content": "Looking for a digital marketing agency? We are a full-service digital marketing agency ready to scale your brand. Book a free consultation.",
+      "author": { "name": "Promo Agency", "headline": "Digital Marketing Agency" }
+    },
+    {
+      "fixtureId": "dm-21",
+      "sheetRow": 21,
+      "expectedClass": "irrelevant",
+      "content": "Need high-quality link building and guest posting? Our link-building service delivers safe SEO backlinks for your website. Contact us for packages.",
+      "author": {
+        "name": "LinkBuild Seller",
+        "headline": "SEO Link Building",
+        "location": "Lahore, Punjab, Pakistan",
+        "profileUrl": "https://www.linkedin.com/in/fixture-linkbuild-seller"
+      },
+      "company": {
+        "name": "LinkBuild Co",
+        "linkedinUrl": "https://www.linkedin.com/company/fixture-linkbuild",
+        "location": "Lahore, Pakistan"
+      },
+      "sourcePostUrl": "https://www.linkedin.com/feed/update/urn:li:activity:fixture-dm-21"
+    },
+    {
+      "fixtureId": "dm-22",
+      "sheetRow": 22,
+      "expectedClass": "irrelevant",
+      "content": "Need high-quality link building and guest posting? Our link-building service delivers safe SEO backlinks for your website. Contact us for packages.",
+      "author": {
+        "name": "LinkBuild Seller",
+        "headline": "SEO Link Building",
+        "location": "Lahore, Punjab, Pakistan",
+        "profileUrl": "https://www.linkedin.com/in/fixture-linkbuild-seller"
+      },
+      "company": {
+        "name": "LinkBuild Co",
+        "linkedinUrl": "https://www.linkedin.com/company/fixture-linkbuild",
+        "location": "Lahore, Pakistan"
+      },
+      "sourcePostUrl": "https://www.linkedin.com/feed/update/urn:li:activity:fixture-dm-22",
+      "note": "Same author/company/content as dm-21; different post URL (One Lead Per Post)."
+    },
+    {
+      "fixtureId": "dm-23",
+      "sheetRow": 23,
+      "expectedClass": "irrelevant",
+      "content": "We are an IT consultancy offering digital transformation and marketing technology services to enterprises.",
+      "author": { "name": "IT Consultancy", "headline": "IT Consultancy" }
+    },
+    {
+      "fixtureId": "dm-24",
+      "sheetRow": 24,
+      "expectedClass": "irrelevant",
+      "content": "Remote staffing and staff augmentation — hire dedicated marketers from our talent pool. Outsource your team to us.",
+      "author": { "name": "Remote Staff Co", "headline": "Staffing Company" }
+    },
+    {
+      "fixtureId": "dm-25",
+      "sheetRow": 25,
+      "expectedClass": "irrelevant",
+      "content": "Partner marketing commentary: brands should invest in community. By the way, our agency offers partner marketing programs — DM for rates.",
+      "author": { "name": "Partner Marketer", "headline": "Agency Owner" }
+    },
+    {
+      "fixtureId": "dm-26",
+      "sheetRow": 26,
+      "expectedClass": "irrelevant",
+      "content": "Great university lecture today on growth. I recommend our agency for students who want internships in digital marketing.",
+      "author": { "name": "Lecture Recap", "headline": "Digital Agency" }
+    },
+    {
+      "fixtureId": "dm-27",
+      "sheetRow": 27,
+      "expectedClass": "irrelevant",
+      "content": "We are a digital agency promoting our SEO and ads packages. Looking for brands that need a digital marketing agency — let's talk.",
+      "author": { "name": "Digital Agency Promo", "headline": "Digital Agency" }
+    }
+  ],
+  "priorGenuineFixtures": [
+    {
+      "fixtureId": "long-story-skincare",
+      "expectedClass": "genuine",
+      "content": "Long Story Skincare is looking for a digital marketing agency to manage Instagram and performance ads for our D2C launch."
+    },
+    {
+      "fixtureId": "vibes-healthcare",
+      "expectedClass": "genuine",
+      "content": "VIBES Healthcare seeking an agency partner for SEO and Google Ads for our clinic network in India."
+    },
+    {
+      "fixtureId": "minversity",
+      "expectedClass": "genuine",
+      "content": "Minversity needs a marketing agency to run admissions campaigns and social media for our online courses."
+    },
+    {
+      "fixtureId": "jooru",
+      "expectedClass": "genuine",
+      "content": "JOORU needs an external freelance consultant to run a 3-month brand campaign for our product launch."
+    },
+    {
+      "fixtureId": "luxury-gifting",
+      "expectedClass": "genuine",
+      "content": "Luxury gifting brand looking for an agency to handle creative production and performance marketing this festive season."
+    },
+    {
+      "fixtureId": "art-exhibition",
+      "expectedClass": "genuine",
+      "content": "Can anyone recommend a digital marketing agency for our upcoming art exhibition promotions in Mumbai?"
+    },
+    {
+      "fixtureId": "white-label",
+      "expectedClass": "genuine",
+      "content": "Our boutique agency is at capacity — seeking a white-label SEO partner we can outsource overflow projects to."
+    },
+    {
+      "fixtureId": "indirect-reco",
+      "expectedClass": "potential",
+      "content": "A friend asked me to find a good digital marketing agency for their D2C brand — any recommendations?"
+    },
+    {
+      "fixtureId": "partnership",
+      "expectedClass": "genuine",
+      "content": "Seeking an agency partner for a joint go-to-market campaign with our brand; we need an external digital marketing agency."
+    }
+  ]
+}
