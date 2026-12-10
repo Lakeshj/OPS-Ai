@@ -418,17 +418,27 @@ const enrichApify = async ({
             memoryMbytes: 1024,
             fetchImpl,
             signal,
+            softFailOnActorError: true,
           });
-          profile =
-            (collected.items || []).find(
-              (r) =>
-                r &&
-                (r.source === "profile-detail" ||
-                  r.headline != null ||
-                  r.publicIdentifier ||
-                  r.profileId)
-            ) || collected.items?.[0] || null;
-          if (profile) await setCachedDurable(keyParts, profile, cacheTtlMs);
+          if (!collected.actorFailed) {
+            profile =
+              (collected.items || []).find(
+                (r) =>
+                  r &&
+                  (r.source === "profile-detail" ||
+                    r.headline != null ||
+                    r.publicIdentifier ||
+                    r.profileId)
+              ) || collected.items?.[0] || null;
+            if (profile) await setCachedDurable(keyParts, profile, cacheTtlMs);
+          } else {
+            statuses.push({
+              kind: "person",
+              status: "unmatched",
+              reason: "profile_actor_failed",
+              detail: collected.failureReason || null,
+            });
+          }
         }
         } else if (!profile && !allowLive) {
           statuses.push({
@@ -538,9 +548,19 @@ const enrichApify = async ({
             memoryMbytes: 1024,
             fetchImpl,
             signal,
+            softFailOnActorError: true,
           });
-          company = pickCompanyRow(collected.items, identityKey);
-          if (company) await setCachedDurable(keyParts, company, cacheTtlMs);
+          if (collected.actorFailed) {
+            statuses.push({
+              kind: "company",
+              status: "unmatched",
+              reason: "company_actor_failed",
+              detail: collected.failureReason || null,
+            });
+          } else {
+            company = pickCompanyRow(collected.items, identityKey);
+            if (company) await setCachedDurable(keyParts, company, cacheTtlMs);
+          }
         }
         } else if (!company && !allowLive) {
           statuses.push({

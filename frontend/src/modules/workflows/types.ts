@@ -427,13 +427,17 @@ export type WorkflowOperator =
   | "is_empty"
   | "is_not_empty"
   | "regex"
-  | "truthy";
+  | "truthy"
+  | "is_false"
+  | "is_not_false";
 
 /** Operators that ignore the right-hand operand. */
 export const UNARY_OPERATORS: WorkflowOperator[] = [
   "is_empty",
   "is_not_empty",
   "truthy",
+  "is_false",
+  "is_not_false",
 ];
 
 export const OPERATOR_LABELS: Record<WorkflowOperator, string> = {
@@ -449,6 +453,8 @@ export const OPERATOR_LABELS: Record<WorkflowOperator, string> = {
   is_not_empty: "is not empty",
   regex: "matches regex",
   truthy: "is truthy",
+  is_false: "is false",
+  is_not_false: "is not false",
 };
 
 export interface WorkflowNodeData {
@@ -594,6 +600,8 @@ export interface WorkflowNodeData {
   targetGenuineLeads?: number | null;
   enableExtendedPublicationWindow?: boolean;
   extendedPublicationPeriod?: string;
+  /** Explicit Actor start cap; null uses computed default from Max Leads. */
+  maxActorRequests?: number | null;
   maxResults?: number;
   maxQueries?: number;
   postUrl?: string;
@@ -808,6 +816,23 @@ export interface WorkflowErrorTarget {
     errorTriggerNodeId: string | null;
   };
   disabledReason: string | null;
+}
+
+export interface WorkflowRunStepProgress {
+  stage?: string;
+  queriesPlanned?: number | null;
+  queriesExecuted?: number | null;
+  actorRequests?: number | null;
+  rawPostsRetrieved?: number | null;
+  genuineLeads?: number | null;
+  stopReason?: string | null;
+  estimatedCostUsd?: number | null;
+  processed?: number;
+  remaining?: number;
+  enriched?: number;
+  skipped?: number;
+  failed?: number;
+  [key: string]: unknown;
 }
 
 export interface WorkflowRunStep {

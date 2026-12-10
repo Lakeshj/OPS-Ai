@@ -181,6 +181,11 @@ const sanitizeLinkedInLeadDiscoveryNodeData = (data) => {
     next.targetGenuineLeads =
       Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), 500) : null;
   }
+  if (next.maxActorRequests != null && next.maxActorRequests !== "") {
+    const n = Number(next.maxActorRequests);
+    next.maxActorRequests =
+      Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), 40) : null;
+  }
   if (next.extendedPublicationPeriod != null) {
     next.extendedPublicationPeriod = String(
       next.extendedPublicationPeriod || ""
@@ -475,6 +480,23 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
   const effectiveMaxOutput =
     queryPlan.leadLimit?.effectiveMaxOutput || data.maxResults || 25;
 
+  const reportProgress = async (progress) => {
+    if (typeof context?.reportNodeProgress === "function") {
+      try {
+        await context.reportNodeProgress(progress);
+      } catch {
+        /* progress must not break discovery */
+      }
+    }
+  };
+  await reportProgress({
+    stage: "searching",
+    queriesPlanned: queryPlan.queries.length,
+    searchStrategy: data.searchStrategy || queryPlan.searchStrategy || "existing",
+    maxLeads: data.maxResults || 25,
+    targetGenuineLeads: data.targetGenuineLeads || null,
+  });
+
   const result = await provider.search({
     operation,
     resource: operation === "search_posts" ? "post" : "lead",
@@ -492,6 +514,7 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
     geoMode: data.geoMode || "global",
     excludedBusinessMarkets: data.excludedBusinessMarkets || [],
     targetGenuineLeads: data.targetGenuineLeads || null,
+    maxActorRequests: data.maxActorRequests || null,
     enableExtendedPublicationWindow:
       data.enableExtendedPublicationWindow === true,
     extendedPublicationPeriod: data.extendedPublicationPeriod || "past-week",
@@ -513,9 +536,35 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
         context?.executionId ||
         ""
     ).trim(),
+    nodeId: String(node?.id || context?.currentNodeId || "").trim(),
     apifyClient: context?.apifyClient,
     fetchImpl: context?.apifyFetchImpl || context?.fetchImpl,
     ...nativeSpec,
+  });
+
+  await reportProgress({
+    stage: "qualifying",
+    queriesPlanned: queryPlan.queries.length,
+    queriesExecuted: result?.providerMeta?.coverage?.completedBatches
+      ? result.providerMeta.coverage.completedBatches *
+        (result.providerMeta.queryBatchSize || 1)
+      : null,
+    actorRequests: result?.providerMeta?.actorRequestsStarted ?? null,
+    configuredMaxActorRequests:
+      result?.providerMeta?.configuredMaxActorRequests ?? null,
+    effectiveMaxActorRequests:
+      result?.providerMeta?.effectiveMaxActorRequests ??
+      result?.providerMeta?.maxActorRequests ??
+      null,
+    actorRequestsRemaining:
+      result?.providerMeta?.actorRequestsRemaining ?? null,
+    estimatedSearchCoverage:
+      result?.providerMeta?.estimatedSearchCoverage ?? null,
+    rawPostsRetrieved: result?.providerMeta?.rawPostsRetrieved ?? null,
+    stopReason: result?.providerMeta?.stopReason || null,
+    genuineLeads: result?.providerMeta?.actualGenuineLeads ?? null,
+    estimatedCostUsd:
+      result?.providerMeta?.sharedBudget?.estimatedConsumedUsd ?? null,
   });
 
   return await wrapResult(result, {
@@ -546,6 +595,7 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
       excludedBusinessMarkets: data.excludedBusinessMarkets || [],
       publicationPeriod: data.publicationPeriod || "past-week",
       maxResults: data.maxResults || 25,
+      maxActorRequests: data.maxActorRequests || null,
       leadLimitMode: data.leadLimitMode || "total",
       dedupePolicy: data.dedupePolicy || "post",
       intentExpansion: data.intentExpansion === true,
@@ -800,6 +850,17 @@ const wrapResult = async (
         queryCount: plan?.queryCount ?? (queries || []).length,
         configuredMaxLeads: leadLimitDiag.configuredMaxLeads || executedConfig?.maxResults,
         effectiveMaxLeads: leadLimitDiag.effectiveMaxOutput,
+        configuredMaxActorRequests:
+          providerMeta?.configuredMaxActorRequests ??
+          executedConfig?.maxActorRequests ??
+          null,
+        effectiveMaxActorRequests:
+          providerMeta?.effectiveMaxActorRequests ??
+          providerMeta?.maxActorRequests ??
+          null,
+        actorRequestsStarted: providerMeta?.actorRequestsStarted ?? null,
+        actorRequestsRemaining: providerMeta?.actorRequestsRemaining ?? null,
+        estimatedSearchCoverage: providerMeta?.estimatedSearchCoverage ?? null,
         targetGenuineLeads: targetGenuine,
         actualGenuineLeads: genuineObsCount,
         targetReached,

@@ -215,7 +215,7 @@ const classifyBucket = (scored) => {
     assert.ok(allocated.queries.some((q) => !/\bIndia\b/i.test(q)));
   });
 
-  await check("M13214A-9 Buyer Priority changes Actor query batching (batchSize 1)", () => {
+  await check("M13214A-9 Buyer Priority changes Actor query construction", () => {
     assert.equal(normalizeSearchStrategy("buyer_priority"), "buyer_priority");
     const plan = buildSearchQueries({
       mode: "discover_by_category",

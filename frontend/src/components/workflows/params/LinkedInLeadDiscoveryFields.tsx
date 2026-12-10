@@ -1255,6 +1255,34 @@ export function LinkedInLeadDiscoveryFields({
               }
             />
           </div>
+          <div>
+            <Label className="text-[11px]">Max Actor Requests</Label>
+            <Input
+              type="number"
+              min={1}
+              max={40}
+              placeholder="Auto"
+              value={
+                values.maxActorRequests != null
+                  ? String(values.maxActorRequests)
+                  : ""
+              }
+              onChange={(e) => {
+                const raw = e.target.value.trim();
+                patch({
+                  maxActorRequests:
+                    raw === ""
+                      ? null
+                      : Math.min(40, Math.max(1, Number(raw) || 1)),
+                });
+              }}
+            />
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Caps newly started discovery Actors for this node. Leave empty for
+              the computed default (24 when Max leads is 100). Use a smaller
+              value (e.g. 4) for controlled testing without changing Max leads.
+            </p>
+          </div>
         </div>
       ) : null}
 

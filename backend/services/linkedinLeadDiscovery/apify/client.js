@@ -2,6 +2,7 @@
  * Minimal Apify REST client (injectable for tests). Never logs tokens.
  */
 
+const crypto = require("node:crypto");
 const AppError = require("../../../utils/AppError");
 const { APIFY_API_BASE, ACTOR_ID, DEFAULT_RUN } = require("./constants");
 
@@ -128,9 +129,16 @@ const createApifyClient = ({
     }
   };
 
+  const tokenFingerprint = crypto
+    .createHash("sha256")
+    .update(String(token))
+    .digest("hex")
+    .slice(0, 16);
+
   return {
     tokenPresent: true,
     actorId,
+    tokenFingerprint,
     getMe: () => request("GET", "/users/me"),
     getLimits: () => request("GET", "/users/me/limits"),
     getMonthlyUsage: () => request("GET", "/users/me/usage/monthly"),

@@ -279,7 +279,37 @@ const enrichItems = async ({
       skipped: 0,
       failed: 0,
     });
-    const prefP = await apifySession.prefetchProfiles(profileUrls);
+    let prefP = {
+      actorRuns: 0,
+      urlsRequested: profileUrls.length,
+      urlsNeedingFetch: 0,
+      urlsCached: 0,
+      lastRun: null,
+    };
+    try {
+      prefP = await apifySession.prefetchProfiles(profileUrls);
+    } catch (err) {
+      // Optional profile prefetch must not terminate the enrichment node.
+      if (
+        err?.code === "DATA_ENRICHMENT_CANCELLED" ||
+        err?.code === "DATA_ENRICHMENT_APIFY_CANCELLED" ||
+        err?.code === "DATA_ENRICHMENT_APIFY_CREDENTIAL_REQUIRED"
+      ) {
+        throw err;
+      }
+      report.errors.push({
+        stage: "prefetch_profiles",
+        code: err?.code || "DATA_ENRICHMENT_APIFY_RUN_FAILED",
+        message: err?.message || "profile_prefetch_failed",
+      });
+      prefP = {
+        ...prefP,
+        lastRun: {
+          actorFailed: true,
+          failureReason: err?.message || "profile_prefetch_failed",
+        },
+      };
+    }
     // Harvest company LinkedIn URLs newly available from cached profiles so
     // firmographics can batch before per-item processing (avoids unresolved→no lookup).
     const { pickCurrentCompany } = require("./providers/apify");
@@ -302,7 +332,39 @@ const enrichItems = async ({
       skipped: 0,
       failed: 0,
     });
-    const prefC = await apifySession.prefetchCompanies(allCompanyKeys);
+    let prefC = {
+      actorRuns: 0,
+      urlsRequested: allCompanyKeys.length,
+      urlsNeedingFetch: 0,
+      urlsCached: 0,
+      lastRun: null,
+    };
+    try {
+      prefC = await apifySession.prefetchCompanies(allCompanyKeys);
+    } catch (err) {
+      if (
+        err?.code === "DATA_ENRICHMENT_CANCELLED" ||
+        err?.code === "DATA_ENRICHMENT_APIFY_CANCELLED" ||
+        err?.code === "DATA_ENRICHMENT_APIFY_CREDENTIAL_REQUIRED"
+      ) {
+        throw err;
+      }
+      report.errors.push({
+        stage: "prefetch_companies",
+        code: err?.code || "DATA_ENRICHMENT_APIFY_RUN_FAILED",
+        message: err?.message || "company_prefetch_failed",
+      });
+      prefC = {
+        ...prefC,
+        lastRun: {
+          actorFailed: true,
+          emptyDataset: true,
+          failureReason: err?.message || "company_prefetch_failed",
+          failureHint:
+            "Optional company enrichment failed. Incoming leads preserved.",
+        },
+      };
+    }
     report.providerRequests +=
       Number(prefP.actorRuns || 0) + Number(prefC.actorRuns || 0);
     if (apifySession.stats().estimatedChargeUsd) {
@@ -310,6 +372,16 @@ const enrichItems = async ({
       if (budgetRemaining != null) {
         budgetRemaining = apifySession.stats().remainingChargeUsd;
       }
+    }
+    const companySoftFailed =
+      prefC.lastRun?.actorFailed === true ||
+      prefC.lastRun?.emptyDataset === true;
+    if (companySoftFailed) {
+      report.companyEnrichmentSoftFailed = true;
+      report.companyEnrichmentFailureReason =
+        prefC.lastRun?.failureReason ||
+        prefC.lastRun?.failureHint ||
+        "company_actor_unavailable";
     }
     diag("batch_prefetch", {
       profileActorRuns: prefP.actorRuns || 0,
@@ -322,11 +394,15 @@ const enrichItems = async ({
       profileDatasetId: prefP.lastRun?.datasetId || null,
       profileDatasetItemCount: prefP.lastRun?.itemCount ?? null,
       profileMatchedCount: prefP.lastRun?.matchedCount ?? null,
+      profileIncompleteBatch: prefP.lastRun?.incompleteBatch === true,
       profileSampleKeys: prefP.lastRun?.sampleKeys || [],
       companyActorRunId: prefC.lastRun?.actorRunId || null,
       companyDatasetId: prefC.lastRun?.datasetId || null,
       companyDatasetItemCount: prefC.lastRun?.itemCount ?? null,
       companyMatchedCount: prefC.lastRun?.matchedCount ?? null,
+      companyActorFailed: prefC.lastRun?.actorFailed === true,
+      companyFailureReason: prefC.lastRun?.failureReason || null,
+      companyFailureHint: prefC.lastRun?.failureHint || null,
       companySampleKeys: prefC.lastRun?.sampleKeys || [],
     });
   }

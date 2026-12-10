@@ -285,28 +285,58 @@ const createApifyLookupSession = ({
       runs += 1;
       estimatedChargeUsd += charge;
       if (budget != null) budget = Math.max(0, budget - charge);
-      const collected = await runEnrichmentActor({
-        credential,
-        actorId: PROFILE_ACTOR.id,
-        input: {
-          mode: PROFILE_ACTOR.modes.profileDetail,
-          profileUrls: chunk,
-          profileDepth: depth,
-          maxPosts: 1,
-        },
-        maxItems: Math.max(3, chunk.length * 3),
-        maxTotalChargeUsd: budget != null ? budget + charge : charge * 2,
-        memoryMbytes: 1024,
-        fetchImpl,
-        signal,
-      });
+      let collected;
+      try {
+        collected = await runEnrichmentActor({
+          credential,
+          actorId: PROFILE_ACTOR.id,
+          input: {
+            mode: PROFILE_ACTOR.modes.profileDetail,
+            profileUrls: chunk,
+            profileDepth: depth,
+            maxPosts: 1,
+          },
+          maxItems: Math.max(3, chunk.length * 3),
+          maxTotalChargeUsd: budget != null ? budget + charge : charge * 2,
+          memoryMbytes: 1024,
+          fetchImpl,
+          signal,
+          softFailOnActorError: true,
+        });
+      } catch (err) {
+        // Credential / cancel / config errors still propagate; Actor runtime
+        // failures are soft-failed by runEnrichmentActor when enabled.
+        if (
+          err?.code === "DATA_ENRICHMENT_APIFY_CANCELLED" ||
+          err?.code === "DATA_ENRICHMENT_APIFY_CREDENTIAL_REQUIRED" ||
+          err?.code === "DATA_ENRICHMENT_APIFY_INPUT_INVALID"
+        ) {
+          throw err;
+        }
+        for (const url of chunk) profileBatchAttempted.add(url);
+        lastProfileRun = {
+          actorRunId: null,
+          datasetId: null,
+          status: "EXCEPTION",
+          itemCount: 0,
+          requestedCount: chunk.length,
+          matchedCount: 0,
+          actorFailed: true,
+          failureReason: err?.message || "profile_prefetch_failed",
+          failureCode: err?.code || "DATA_ENRICHMENT_APIFY_RUN_FAILED",
+          sampleKeys: [],
+        };
+        profileRunsMeta.push(lastProfileRun);
+        continue;
+      }
       const items = collected.items || [];
       let matched = 0;
       for (let i = 0; i < chunk.length; i += 1) {
         const url = chunk[i];
         // Always mark after the batch Actor covered this identity so getProfile
         // cannot start a duplicate paid run (budget-safe). Strict identity only —
-        // never match solely by array index.
+        // never match solely by array index. Incomplete batch (N URLs → 1 item)
+        // must not trigger N paid single-URL fallbacks.
         profileBatchAttempted.add(url);
         const row = pickProfileRow(items, url);
         if (row) {
@@ -321,6 +351,11 @@ const createApifyLookupSession = ({
         itemCount: items.length,
         requestedCount: chunk.length,
         matchedCount: matched,
+        incompleteBatch:
+          chunk.length > 1 && items.length > 0 && matched < chunk.length,
+        actorFailed: collected.actorFailed === true,
+        failureReason: collected.failureReason || null,
+        failureCode: collected.failureCode || null,
         sampleKeys:
           items[0] && typeof items[0] === "object"
             ? Object.keys(items[0]).slice(0, 20)
@@ -380,25 +415,55 @@ const createApifyLookupSession = ({
       runs += 1;
       estimatedChargeUsd += charge;
       if (budget != null) budget = Math.max(0, budget - charge);
-      const collected = await runEnrichmentActor({
-        credential,
-        actorId: COMPANY_ACTOR.id,
-        input: {
-          companies: chunk,
-          maxItems: chunk.length,
-          speedMode: "turbo",
-        },
-        maxItems: Math.max(3, chunk.length * 2),
-        maxTotalChargeUsd: budget != null ? budget + charge : charge * 3,
-        memoryMbytes: 1024,
-        fetchImpl,
-        signal,
-      });
+      let collected;
+      try {
+        collected = await runEnrichmentActor({
+          credential,
+          actorId: COMPANY_ACTOR.id,
+          input: {
+            companies: chunk,
+            maxItems: chunk.length,
+            speedMode: "turbo",
+          },
+          maxItems: Math.max(3, chunk.length * 2),
+          maxTotalChargeUsd: budget != null ? budget + charge : charge * 3,
+          memoryMbytes: 1024,
+          fetchImpl,
+          signal,
+          softFailOnActorError: true,
+        });
+      } catch (err) {
+        if (
+          err?.code === "DATA_ENRICHMENT_APIFY_CANCELLED" ||
+          err?.code === "DATA_ENRICHMENT_APIFY_CREDENTIAL_REQUIRED" ||
+          err?.code === "DATA_ENRICHMENT_APIFY_INPUT_INVALID"
+        ) {
+          throw err;
+        }
+        for (const key of chunk) companyBatchAttempted.add(key);
+        lastCompanyRun = {
+          actorRunId: null,
+          datasetId: null,
+          status: "EXCEPTION",
+          itemCount: 0,
+          requestedCount: chunk.length,
+          matchedCount: 0,
+          emptyDataset: true,
+          actorFailed: true,
+          failureReason: err?.message || "company_prefetch_failed",
+          failureCode: err?.code || "DATA_ENRICHMENT_APIFY_RUN_FAILED",
+          failureHint:
+            "Optional company enrichment failed. Incoming leads, native extraction, and profile enrichment are preserved. Do not purchase residential proxies automatically.",
+          sampleKeys: [],
+        };
+        companyRunsMeta.push(lastCompanyRun);
+        continue;
+      }
       const items = collected.items || [];
       let matched = 0;
       for (let i = 0; i < chunk.length; i += 1) {
         const key = chunk[i];
-        // Always mark — prevent duplicate company Actor charges on miss.
+        // Always mark — prevent duplicate company Actor charges on miss / FAILED.
         companyBatchAttempted.add(key);
         const row = pickCompanyRow(items, key);
         if (row) {
@@ -406,6 +471,7 @@ const createApifyLookupSession = ({
           await setCachedDurable(companyKeyParts(key), row, cacheTtlMs);
         }
       }
+      const actorFailed = collected.actorFailed === true;
       lastCompanyRun = {
         actorRunId: collected.runId || null,
         datasetId: collected.datasetId || null,
@@ -414,8 +480,14 @@ const createApifyLookupSession = ({
         requestedCount: chunk.length,
         matchedCount: matched,
         emptyDataset: items.length === 0,
-        failureHint:
-          items.length === 0
+        actorFailed,
+        failureReason: collected.failureReason || null,
+        failureCode: collected.failureCode || null,
+        failureHint: actorFailed
+          ? `Company Actor ended with ${collected.status || "FAILED"}: ${
+              collected.failureReason || "unknown"
+            }. Preserve discovery leads; optional firmographics skipped. Residential-proxy suggestions from the Actor are unconfirmed and not auto-applied.`
+          : items.length === 0
             ? "Company Actor returned an empty dataset. May be unavailable company pages, access restriction, rate limiting, or schema change — do not treat as successful enrichment."
             : matched === 0
               ? "Company Actor returned rows but none matched requested company identity."
@@ -479,7 +551,9 @@ const createApifyLookupSession = ({
         memoryMbytes: 1024,
         fetchImpl,
         signal,
+        softFailOnActorError: true,
       });
+      if (collected.actorFailed) return null;
       const profile = pickProfileRow(collected.items, key);
       if (profile) await setCachedDurable(profileKeyParts(key), profile, cacheTtlMs);
       return profile;
@@ -520,7 +594,12 @@ const createApifyLookupSession = ({
         memoryMbytes: 1024,
         fetchImpl,
         signal,
+        softFailOnActorError: true,
       });
+      if (collected.actorFailed) {
+        companyBatchAttempted.add(key);
+        return null;
+      }
       const company = pickCompanyRow(collected.items, key);
       if (company) await setCachedDurable(companyKeyParts(key), company, cacheTtlMs);
       return company;

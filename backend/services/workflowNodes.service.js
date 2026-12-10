@@ -1346,6 +1346,11 @@ const compareValues = (left, operator, right) => {
       return !isEmptyValue(left);
     case "truthy":
       return isTruthyValue(left);
+    case "is_false":
+      return left === false || left === "false" || left === 0 || left === "0";
+    case "is_not_false":
+      // Keep unknown / unset / true for review; only exclude explicit false.
+      return !(left === false || left === "false");
     case "regex":
       try {
         return new RegExp(String(right)).test(stringifyValue(left));

@@ -817,6 +817,8 @@ export const NODE_CONTRACTS: Record<WorkflowNodeType, NodeContract> = {
               { name: "contains", value: "contains" },
               { name: "gt", value: "gt" },
               { name: "truthy", value: "truthy" },
+              { name: "is false", value: "is_false" },
+              { name: "is not false", value: "is_not_false" },
             ],
           },
           { name: "right", displayName: "Value", type: "string" },

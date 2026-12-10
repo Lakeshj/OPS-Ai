@@ -7,9 +7,14 @@ const { v4: uuidv4 } = require("uuid");
 
 let getPool = () => null;
 try {
-  ({ getPool } = require("../../db/pool"));
+  const db = require("../../config/database");
+  getPool = () => db.pool || null;
 } catch {
-  getPool = () => null;
+  try {
+    ({ getPool } = require("../../db/pool"));
+  } catch {
+    getPool = () => null;
+  }
 }
 
 /** @type {Map<string, { reserved: number, consumed: number }>} */
@@ -134,13 +139,37 @@ const reserveApifyBudget = async ({
     } catch {
       /* ignore */
     }
+    // Fall back to in-process memory gate (e.g. FK / table unavailable).
+    const cur = memory.get(key) || { reserved: 0, consumed: 0 };
+    const open = cur.reserved - cur.consumed;
+    if (
+      availableUsd != null &&
+      Number.isFinite(Number(availableUsd)) &&
+      open + amount > Number(availableUsd) + 1e-9
+    ) {
+      return {
+        ok: false,
+        code: "APIFY_SHARED_BUDGET_EXCEEDED",
+        reason:
+          "Estimated shared free/paid allowance would be exceeded by concurrent branches.",
+        reservationId: null,
+        openReservedUsd: open,
+        limitation:
+          "DB reservation unavailable; in-memory fallback enforced the estimated gate.",
+      };
+    }
+    cur.reserved += amount;
+    memory.set(key, cur);
+    const id = `mem-${uuidv4()}`;
+    memory.set(`res:${id}`, { amount, key, status: "reserved" });
     return {
       ok: true,
-      skipped: true,
+      reservationId: id,
+      amountUsd: amount,
+      ephemeral: true,
       reason: err?.message || "budget_table_unavailable",
-      reservationId: null,
       limitation:
-        "Shared budget table unavailable — falling back to per-run maxTotalChargeUsd only.",
+        "Shared budget table unavailable — using in-process estimated reservation. Not cross-process.",
     };
   } finally {
     conn.release();

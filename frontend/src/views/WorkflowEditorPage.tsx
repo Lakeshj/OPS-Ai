@@ -24,6 +24,12 @@ import {
   isActiveRunStatus,
   isTerminalRunStatus,
 } from "@/modules/workflows/executionPollCoordinator";
+import {
+  clearRememberedActiveRunId,
+  readRememberedActiveRunId,
+  rememberActiveRunId,
+  summarizeExecutionStatus,
+} from "@/modules/workflows/executionStatusSummary";
 
 type Props = {
   focusMode?: boolean;
@@ -49,6 +55,7 @@ export default function WorkflowEditorPage({
   const [errorRouting, setErrorRouting] =
     useState<WorkflowErrorRouting | null>(null);
   const [resuming, setResuming] = useState(false);
+  const executeInFlightRef = useRef(false);
   const pollAbortRef = useRef(0);
   const pollCoordinatorRef = useRef(
     createExecutionPollCoordinator<WorkflowRun>({
@@ -84,7 +91,14 @@ export default function WorkflowEditorPage({
       skippedOverlap: boolean;
     }) => {
       if (result.stale || result.skippedOverlap) return;
-      if (result.run) setLatestRun(result.run);
+      if (result.run) {
+        setLatestRun(result.run);
+        if (isTerminalRunStatus(result.run.status)) {
+          clearRememberedActiveRunId(workflowId);
+        } else if (isActiveRunStatus(result.run.status)) {
+          rememberActiveRunId(workflowId, result.run.id);
+        }
+      }
       if (result.lineage !== undefined) {
         setLineage((result.lineage as WorkflowRunLineage) || null);
       }
@@ -95,7 +109,7 @@ export default function WorkflowEditorPage({
         );
       }
     },
-    []
+    [workflowId]
   );
 
   const refreshLineage = useCallback(
@@ -193,9 +207,20 @@ export default function WorkflowEditorPage({
             }
           }
         } else {
-          const runs = await workflowsApi.listRuns(workflowId);
-          if (runs[0]) {
-            detailed = await workflowsApi.getRun(workflowId, runs[0].id);
+          const remembered = readRememberedActiveRunId(workflowId);
+          if (remembered) {
+            try {
+              detailed = await workflowsApi.getRun(workflowId, remembered);
+              if (detailed?.id) syncRunIdInUrl(detailed.id);
+            } catch {
+              clearRememberedActiveRunId(workflowId);
+            }
+          }
+          if (!detailed) {
+            const runs = await workflowsApi.listRuns(workflowId);
+            if (runs[0]) {
+              detailed = await workflowsApi.getRun(workflowId, runs[0].id);
+            }
           }
         }
       } catch (runErr) {
@@ -370,6 +395,11 @@ export default function WorkflowEditorPage({
 
   const handleRun = async (input: Record<string, unknown>) => {
     if (!workflow || workflow.isDeleted) return;
+    if (executeInFlightRef.current || running) {
+      toast.message("Execution already in progress — not starting another run");
+      return;
+    }
+    executeInFlightRef.current = true;
     setRunning(true);
     try {
       const useWebhookDelivery = Boolean(input.__opsaiWebhookRespondTest);
@@ -423,19 +453,26 @@ export default function WorkflowEditorPage({
         }
       }
       setLatestRun(run);
+      rememberActiveRunId(workflow.id, run.id);
       const params = new URLSearchParams(searchParams.toString());
       params.set("runId", run.id);
       router.replace(`/workflows/${workflow.id}?${params.toString()}`);
-      toast.message("Running workflow...");
+      toast.message(`Running workflow… ${run.id.slice(0, 8)}`);
       const finalRun = await pollRun(run.id);
-      if (finalRun?.status === "succeeded") toast.success("Run succeeded");
-      else if (finalRun?.status === "failed") {
+      if (finalRun?.status === "succeeded") {
+        clearRememberedActiveRunId(workflow.id);
+        toast.success("Run succeeded");
+      } else if (finalRun?.status === "failed") {
+        clearRememberedActiveRunId(workflow.id);
         toast.error(
           subworkflowErrorMessage(
             finalRun.error,
             finalRun.error || "Run failed"
           )
         );
+      } else if (finalRun?.status === "cancelled") {
+        clearRememberedActiveRunId(workflow.id);
+        toast.message("Run cancelled");
       } else toast.message("Still running… check backend logs if this hangs");
     } catch (error) {
       console.error(error);
@@ -443,6 +480,7 @@ export default function WorkflowEditorPage({
         error instanceof Error ? error.message : "Failed to start run";
       toast.error(subworkflowErrorMessage(message, message));
     } finally {
+      executeInFlightRef.current = false;
       setRunning(false);
     }
   };
@@ -530,6 +568,40 @@ export default function WorkflowEditorPage({
       </div>
 
       <div className="min-h-0 flex-1 p-3 md:p-4">
+        {(() => {
+          const summary = summarizeExecutionStatus(latestRun);
+          if (!latestRun) return null;
+          const active = isActiveRunStatus(latestRun.status) || running;
+          return (
+            <div
+              className={`mb-3 rounded-md border px-3 py-2 text-xs ${
+                latestRun.status === "failed"
+                  ? "border-red-500/40 bg-red-500/10 text-red-950 dark:text-red-100"
+                  : active
+                    ? "border-sky-500/40 bg-sky-500/10 text-sky-950 dark:text-sky-100"
+                    : "border-border bg-muted/40 text-foreground"
+              }`}
+              data-testid="execution-status-banner"
+            >
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-medium">
+                <span>{summary.label}</span>
+                {summary.indeterminate ? (
+                  <span className="font-normal opacity-80">in progress…</span>
+                ) : null}
+                <span className="font-mono font-normal opacity-80">
+                  run {summary.runId}
+                </span>
+              </div>
+              {summary.detail ? (
+                <div className="mt-1 font-normal opacity-90">{summary.detail}</div>
+              ) : null}
+              <div className="mt-1 font-normal opacity-70">
+                Closing this tab does not cancel Apify work. Use Cancel on the
+                run to stop the worker when supported.
+              </div>
+            </div>
+          );
+        })()}
         <WorkflowCanvas
           workflowId={workflow.id}
           workspaceId={workflow.workspaceId}

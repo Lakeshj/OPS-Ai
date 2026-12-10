@@ -701,9 +701,50 @@ const startRun = async (workflowId, input, authUser, idempotencyKey = null) => {
   );
   const errorWorkflowIdSnapshot = liveRows[0]?.error_workflow_id || null;
 
+  const {
+    buildActiveExecutionFingerprint,
+    findActiveRunByFingerprint,
+  } = require("../../services/workflowActiveExecution.service");
+  const executionScope =
+    input && typeof input === "object" && input.source === "schedule"
+      ? "schedule"
+      : input?.targetNodeId || input?.runToNodeId
+        ? "run-to"
+        : Array.isArray(input?.nodeIds) && input.nodeIds.length
+          ? "partial-nodes"
+          : "full";
+  const activeExecutionFingerprint = buildActiveExecutionFingerprint({
+    workspaceId: workflow.workspaceId || workflow.workspace_id || "",
+    workflowId,
+    scope: executionScope,
+    targetNodeId: input?.targetNodeId || input?.runToNodeId || null,
+    nodeIds: Array.isArray(input?.nodeIds) ? input.nodeIds : null,
+    definition: definitionSnapshot,
+  });
+  const runInput = {
+    ...(input && typeof input === "object" ? input : { value: input }),
+    activeExecutionFingerprint,
+    executionScope,
+  };
+
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    // Serialize equivalent Execute clicks against the same workflow row.
+    await connection.execute(`SELECT id FROM workflows WHERE id = ? FOR UPDATE`, [
+      workflowId,
+    ]);
+    const active = await findActiveRunByFingerprint(
+      connection,
+      workflowId,
+      activeExecutionFingerprint
+    );
+    if (active?.id) {
+      await connection.rollback();
+      const existingRun = await getRunById(active.id, authUser);
+      existingRun.reusedActiveExecution = true;
+      return existingRun;
+    }
     await connection.execute(
       `INSERT INTO workflow_runs
         (id, workflow_id, workflow_name_snapshot, error_workflow_id_snapshot,
@@ -715,7 +756,7 @@ const startRun = async (workflowId, input, authUser, idempotencyKey = null) => {
         workflow.name || null,
         errorWorkflowIdSnapshot,
         idempotencyKey,
-        JSON.stringify(input ?? {}),
+        JSON.stringify(runInput ?? {}),
         JSON.stringify(definitionSnapshot),
         authUser.userId,
       ]
@@ -1227,6 +1268,23 @@ const enqueueEditorPartialRun = async (
 
   const runId = uuidv4();
   const jobId = uuidv4();
+  const {
+    buildActiveExecutionFingerprint,
+    findActiveRunByFingerprint,
+  } = require("../../services/workflowActiveExecution.service");
+  const definitionSnapshot = definition || emptyDefinition();
+  const activeExecutionFingerprint = buildActiveExecutionFingerprint({
+    workspaceId: workflow.workspaceId || workflow.workspace_id || "",
+    workflowId,
+    scope: mode === "run-to" ? "run-to" : mode === "upstream" ? "upstream" : "step",
+    targetNodeId: nodeId,
+    definition: definitionSnapshot,
+    configIdentity: {
+      targetNode:
+        (definitionSnapshot.nodes || []).find((n) => n.id === nodeId)?.data ||
+        null,
+    },
+  });
   const runInput = {
     source: "editor_partial",
     mode,
@@ -1236,11 +1294,35 @@ const enqueueEditorPartialRun = async (
       nodeResults: session.nodeResults || {},
       dirtyNodes: session.dirtyNodes || {},
     },
+    activeExecutionFingerprint,
+    executionScope:
+      mode === "run-to" ? "run-to" : mode === "upstream" ? "upstream" : "step",
   };
 
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    await connection.execute(`SELECT id FROM workflows WHERE id = ? FOR UPDATE`, [
+      workflowId,
+    ]);
+    const active = await findActiveRunByFingerprint(
+      connection,
+      workflowId,
+      activeExecutionFingerprint
+    );
+    if (active?.id) {
+      await connection.rollback();
+      const run = await getRunById(active.id, authUser, { workflowId });
+      return {
+        async: true,
+        recovered: true,
+        reusedActiveExecution: true,
+        targetNodeId: nodeId,
+        mode,
+        run,
+        session: editorSession.formatSession(session),
+      };
+    }
     await connection.execute(
       `INSERT INTO workflow_runs
         (id, workflow_id, workflow_name_snapshot, error_workflow_id_snapshot,
@@ -1253,7 +1335,7 @@ const enqueueEditorPartialRun = async (
         null,
         idempotencyKey,
         JSON.stringify(runInput),
-        JSON.stringify(definition || emptyDefinition()),
+        JSON.stringify(definitionSnapshot),
         userId,
       ]
     );

@@ -38,8 +38,21 @@ const {
   reserveApifyBudget,
   reconcileApifyBudget,
 } = require("../providerBudget/apifySharedBudget");
+const {
+  getOrCreateActorRequestBudget,
+  consumeActorRequestSlot,
+  refundActorRequestSlot,
+  peekActorRequestBudget,
+  markActorRequestBudgetStopped,
+} = require("./apify/actorRequestBudget");
 
 const ACTOR = getProviderDescriptor("apify");
+
+const defaultMaxActorRequests = (finalCap) =>
+  Math.min(
+    Math.max(Math.max(8, Math.min(24, Math.ceil(Number(finalCap) / 4) + 4)), 1),
+    40
+  );
 
 const resolveClient = (spec = {}) => {
   if (spec.apifyClient) return spec.apifyClient;
@@ -179,11 +192,13 @@ const search = async (spec = {}) => {
   const searchStrategy = String(spec.searchStrategy || "existing")
     .trim()
     .toLowerCase();
-  // Buyer Priority: one phrase per Actor search so early noisy OR batches cannot
-  // dominate the raw-post budget before stronger procurement queries run.
+  // Buyer Priority: small coherent OR groups (not 1-per-Actor). batchSize=1
+  // caused excessive Actor starts (observed 64 runs / 2k+ raw items) while
+  // still allowing early noisy phrases to burn budget across many starts.
+  // Bounded groups keep buyer phrases first without N× Actor overhead.
   const batchSize =
     searchStrategy === "buyer_priority"
-      ? 1
+      ? Math.min(Math.max(Number(spec.queryBatchSize) || 3, 2), 5)
       : Math.min(Math.max(Number(spec.queryBatchSize) || 5, 1), 10);
   const plan = chunkQueries(queries, batchSize);
   // maxResults here is the effective final output target (may be > configured
@@ -256,7 +271,27 @@ const search = async (spec = {}) => {
   // global result budget (later keyword batches still execute). Queries should
   // already be category-interleaved by the search planner.
   const batchCount = Math.max(1, plan.batchCount || plan.batches.length || 1);
-  const basePerBatch = Math.max(2, Math.ceil(rawBudget / batchCount));
+  // Configurable Max Actor Requests (default scales with finalCap). Explicit
+  // node value wins; otherwise computed default for backward compatibility.
+  const configuredMaxActorRequests =
+    spec.maxActorRequests != null && Number(spec.maxActorRequests) > 0
+      ? Math.min(Math.max(Math.round(Number(spec.maxActorRequests)), 1), 40)
+      : null;
+  const maxActorRequests =
+    configuredMaxActorRequests != null
+      ? configuredMaxActorRequests
+      : defaultMaxActorRequests(finalCap);
+  const actorBudget = getOrCreateActorRequestBudget(
+    {
+      workflowRunId: spec.workflowRunId,
+      nodeId: spec.nodeId || spec.discoveryNodeId,
+    },
+    maxActorRequests
+  );
+  const basePerBatch = Math.max(
+    2,
+    Math.ceil(rawBudget / Math.min(batchCount, maxActorRequests))
+  );
   let remainingItemBudget = rawBudget;
   let stopReason = "completed";
   let accumulatedForTarget = [];
@@ -265,117 +300,199 @@ const search = async (spec = {}) => {
     searchStrategy === "buyer_priority" ||
     targetGenuineLeads != null;
 
+  const tryStartActorBatch = async ({
+    batch,
+    publicationPeriod,
+    idempotencySuffix,
+    extended = false,
+  }) => {
+    if (stopReason === "genuine_target_reached") {
+      return {
+        queryCount: batch.queries.length,
+        rows: [],
+        runId: null,
+        status: "SKIPPED_GENUINE_TARGET",
+        partial: false,
+        skipped: true,
+      };
+    }
+    const peek = peekActorRequestBudget(actorBudget.key);
+    if (peek && peek.remaining <= 0) {
+      stopReason = "max_actor_requests_reached";
+      markActorRequestBudgetStopped(
+        actorBudget.key,
+        "max_actor_requests_reached"
+      );
+      return {
+        queryCount: batch.queries.length,
+        rows: [],
+        runId: null,
+        status: "SKIPPED_ACTOR_CAP",
+        partial: false,
+        skipped: true,
+        extended,
+      };
+    }
+    if (remainingChargeUsd != null && remainingChargeUsd < minCharge) {
+      stopReason = "budget_exhausted";
+      throw new AppError(
+        "Free Apify allowance would be exceeded by additional query batches. Remaining queries were not executed.",
+        402,
+        "LINKEDIN_LEAD_APIFY_FREE_EXHAUSTED"
+      );
+    }
+    if (remainingItemBudget <= 0) {
+      stopReason =
+        stopReason === "genuine_target_reached"
+          ? stopReason
+          : "raw_post_budget_reached";
+      return {
+        queryCount: batch.queries.length,
+        rows: [],
+        runId: null,
+        status: "SKIPPED_BUDGET",
+        partial: false,
+        skipped: true,
+        extended,
+      };
+    }
+
+    const batchMaxItems = Math.min(
+      remainingItemBudget,
+      Math.max(basePerBatch, 1)
+    );
+    const mapped = buildActorInput({
+      ...spec,
+      queries: batch.queries,
+      operation: spec.operation,
+      maxResults: batchMaxItems,
+      searchStrategy: spec.searchStrategy,
+      publicationPeriod: publicationPeriod || spec.publicationPeriod,
+    });
+    const batchCap =
+      remainingChargeUsd != null ? remainingChargeUsd : gate.maxTotalChargeUsd;
+
+    // Reserve before start so parallel batches cannot exceed the cap.
+    const slot = consumeActorRequestSlot(actorBudget.key);
+    if (!slot.ok) {
+      stopReason = "max_actor_requests_reached";
+      markActorRequestBudgetStopped(
+        actorBudget.key,
+        "max_actor_requests_reached"
+      );
+      return {
+        queryCount: batch.queries.length,
+        rows: [],
+        runId: null,
+        status: "SKIPPED_ACTOR_CAP",
+        partial: false,
+        skipped: true,
+        extended,
+      };
+    }
+
+    let collected;
+    try {
+      collected = await runActorAndCollect(client, {
+        input: mapped.input,
+        maxItems: batchMaxItems,
+        maxTotalChargeUsd: batchCap,
+        signal: spec.signal,
+        timeoutSecs: DEFAULT_RUN.timeoutSecs,
+        workspaceId: spec.workspaceId || "",
+        idempotencyKey: spec.idempotencyKey
+          ? `${spec.idempotencyKey}:${idempotencySuffix}`
+          : undefined,
+      });
+    } catch (err) {
+      // Failed start still consumed a slot (provider may have charged). Keep it.
+      throw err;
+    }
+
+    const newlyStarted =
+      collected.newlyStartedActor === true &&
+      !(collected.timing && collected.timing.coalesced) &&
+      !(collected.timing && collected.timing.reuseSource === "search_cache");
+
+    // Cache hit / in-flight coalesce: refund reserved slot (no new Actor).
+    if (!newlyStarted) {
+      refundActorRequestSlot(actorBudget.key);
+    }
+
+    const mappedRows = mapApifyItems(collected.items);
+    remainingItemBudget = Math.max(
+      0,
+      remainingItemBudget - (collected.items?.length || mappedRows.length || 0)
+    );
+    if (remainingChargeUsd != null) {
+      const estimated =
+        ACTOR_PRICING.events.actorStartUsd +
+        Math.max(1, collected.items?.length || 0) *
+          ACTOR_PRICING.events.datasetItemUsd;
+      // Only attribute charge once for newly started Actors.
+      if (newlyStarted) {
+        remainingChargeUsd = Math.max(0, remainingChargeUsd - estimated);
+        estimatedConsumedUsd += estimated;
+      }
+    } else if (newlyStarted) {
+      estimatedConsumedUsd +=
+        ACTOR_PRICING.events.actorStartUsd +
+        Math.max(1, collected.items?.length || 0) *
+          ACTOR_PRICING.events.datasetItemUsd;
+    }
+
+    if (targetGenuineLeads && applyBuyerFilter && mappedRows.length) {
+      accumulatedForTarget = accumulatedForTarget.concat(mappedRows);
+      const prelim = filterBuyerRelevance(
+        enrichMatches(accumulatedForTarget, queries, {
+          categoryIds: spec.categoryIds,
+        }),
+        {
+          sortBy: spec.sortBy,
+          operation: spec.operation,
+          categoryIds: spec.categoryIds,
+          maxResults: finalCap,
+          qualificationMode: spec.qualificationMode,
+        }
+      );
+      const genuineCount = prelim.rows.filter(
+        (r) => r.qualifiedLead === true
+      ).length;
+      if (genuineCount >= targetGenuineLeads) {
+        stopReason = "genuine_target_reached";
+        remainingItemBudget = 0;
+        markActorRequestBudgetStopped(
+          actorBudget.key,
+          "genuine_target_reached"
+        );
+      }
+    }
+
+    return {
+      queryCount: batch.queries.length,
+      rows: mappedRows,
+      runId: collected.runId,
+      status: collected.status,
+      partial: collected.partial,
+      actorSearch: mapped.input.search || null,
+      newlyStartedActor: newlyStarted,
+      extended,
+    };
+  };
+
   const batchRun = await runBatches({
     batches: plan.batches,
     concurrency: serializeBatches
       ? 1
       : Math.min(Number(spec.concurrency) || 1, 2),
     signal: spec.signal,
-    onBatch: async (batch) => {
-      if (stopReason === "genuine_target_reached") {
-        return {
-          queryCount: batch.queries.length,
-          rows: [],
-          runId: null,
-          status: "SKIPPED_GENUINE_TARGET",
-          partial: false,
-          skipped: true,
-        };
-      }
-      if (remainingChargeUsd != null && remainingChargeUsd < minCharge) {
-        stopReason = "budget_exhausted";
-        throw new AppError(
-          "Free Apify allowance would be exceeded by additional query batches. Remaining queries were not executed.",
-          402,
-          "LINKEDIN_LEAD_APIFY_FREE_EXHAUSTED"
-        );
-      }
-      if (remainingItemBudget <= 0) {
-        stopReason =
-          stopReason === "genuine_target_reached"
-            ? stopReason
-            : "raw_post_budget_reached";
-        return {
-          queryCount: batch.queries.length,
-          rows: [],
-          runId: null,
-          status: "SKIPPED_BUDGET",
-          partial: false,
-          skipped: true,
-        };
-      }
-      const batchMaxItems = Math.min(
-        remainingItemBudget,
-        Math.max(basePerBatch, 1)
-      );
-      const mapped = buildActorInput({
-        ...spec,
-        queries: batch.queries,
-        operation: spec.operation,
-        maxResults: batchMaxItems,
-        searchStrategy: spec.searchStrategy,
-      });
-      const batchCap =
-        remainingChargeUsd != null ? remainingChargeUsd : gate.maxTotalChargeUsd;
-      const collected = await runActorAndCollect(client, {
-        input: mapped.input,
-        maxItems: batchMaxItems,
-        maxTotalChargeUsd: batchCap,
-        signal: spec.signal,
-        timeoutSecs: DEFAULT_RUN.timeoutSecs,
-        idempotencyKey: spec.idempotencyKey
-          ? `${spec.idempotencyKey}:${batch.batchIndex}`
-          : undefined,
-      });
-      const mappedRows = mapApifyItems(collected.items);
-      remainingItemBudget = Math.max(
-        0,
-        remainingItemBudget - mappedRows.length
-      );
-      if (remainingChargeUsd != null) {
-        const estimated =
-          ACTOR_PRICING.events.actorStartUsd +
-          Math.max(1, collected.items?.length || 0) *
-            ACTOR_PRICING.events.datasetItemUsd;
-        remainingChargeUsd = Math.max(0, remainingChargeUsd - estimated);
-        estimatedConsumedUsd += estimated;
-      } else {
-        estimatedConsumedUsd +=
-          ACTOR_PRICING.events.actorStartUsd +
-          Math.max(1, collected.items?.length || 0) *
-            ACTOR_PRICING.events.datasetItemUsd;
-      }
-      if (targetGenuineLeads && applyBuyerFilter && mappedRows.length) {
-        accumulatedForTarget = accumulatedForTarget.concat(mappedRows);
-        const prelim = filterBuyerRelevance(
-          enrichMatches(accumulatedForTarget, queries, {
-            categoryIds: spec.categoryIds,
-          }),
-          {
-            sortBy: spec.sortBy,
-            operation: spec.operation,
-            categoryIds: spec.categoryIds,
-            maxResults: finalCap,
-            qualificationMode: spec.qualificationMode,
-          }
-        );
-        const genuineCount = prelim.rows.filter(
-          (r) => r.qualifiedLead === true
-        ).length;
-        if (genuineCount >= targetGenuineLeads) {
-          stopReason = "genuine_target_reached";
-          remainingItemBudget = 0;
-        }
-      }
-      return {
-        queryCount: batch.queries.length,
-        rows: mappedRows,
-        runId: collected.runId,
-        status: collected.status,
-        partial: collected.partial,
-        actorSearch: mapped.input.search || null,
-      };
-    },
+    onBatch: async (batch) =>
+      tryStartActorBatch({
+        batch,
+        publicationPeriod: spec.publicationPeriod,
+        idempotencySuffix: String(batch.batchIndex),
+        extended: false,
+      }),
   });
 
   let rawRows = batchRun.succeeded.flatMap((s) => s.value?.rows || []);
@@ -394,7 +511,9 @@ const search = async (spec = {}) => {
     applyBuyerFilter &&
     targetGenuineLeads &&
     stopReason !== "genuine_target_reached" &&
+    stopReason !== "max_actor_requests_reached" &&
     remainingItemBudget > 0 &&
+    (peekActorRequestBudget(actorBudget.key)?.remaining || 0) > 0 &&
     (remainingChargeUsd == null || remainingChargeUsd >= minCharge)
   ) {
     const prelimForExtend = filterBuyerRelevance(
@@ -417,114 +536,49 @@ const search = async (spec = {}) => {
           .map((r) => String(r.sourcePostUrl || r.url || "").trim().toLowerCase())
           .filter(Boolean)
       );
-      const extendPlan = chunkQueries(queries, batchSize);
-      const extendRun = await runBatches({
-        batches: extendPlan.batches,
-        concurrency: 1,
-        signal: spec.signal,
-        onBatch: async (batch) => {
-          if (remainingItemBudget <= 0) {
+      // Same Actor allowance as primary — extended window cannot bypass the cap.
+      const peekBeforeExtend = peekActorRequestBudget(actorBudget.key);
+      if (peekBeforeExtend && peekBeforeExtend.remaining <= 0) {
+        stopReason = "max_actor_requests_reached";
+        extendedWindowMeta.skippedReason = "max_actor_requests_reached";
+      } else {
+        const extendPlan = chunkQueries(queries, batchSize);
+        const extendRun = await runBatches({
+          batches: extendPlan.batches,
+          concurrency: 1,
+          signal: spec.signal,
+          onBatch: async (batch) => {
+            const result = await tryStartActorBatch({
+              batch,
+              publicationPeriod: extendedPublicationPeriod,
+              idempotencySuffix: `ext:${batch.batchIndex}`,
+              extended: true,
+            });
+            if (result.skipped) return result;
+            const mappedRows = (result.rows || []).filter((row) => {
+              const url = String(row.sourcePostUrl || row.url || "")
+                .trim()
+                .toLowerCase();
+              if (url && seenUrls.has(url)) return false;
+              if (url) seenUrls.add(url);
+              return true;
+            });
+            extendedWindowMeta.batchesRun += 1;
+            extendedWindowMeta.rawPostsAdded += mappedRows.length;
+            rawRows = rawRows.concat(mappedRows);
+            accumulatedForTarget = accumulatedForTarget.concat(mappedRows);
             return {
-              queryCount: batch.queries.length,
-              rows: [],
-              skipped: true,
-              status: "SKIPPED_BUDGET",
+              ...result,
+              rows: mappedRows,
+              extendedWindow: true,
             };
-          }
-          if (remainingChargeUsd != null && remainingChargeUsd < minCharge) {
-            stopReason = "budget_exhausted";
-            return {
-              queryCount: batch.queries.length,
-              rows: [],
-              skipped: true,
-              status: "SKIPPED_BUDGET",
-            };
-          }
-          const batchMaxItems = Math.min(
-            remainingItemBudget,
-            Math.max(basePerBatch, 1)
-          );
-          const mapped = buildActorInput({
-            ...spec,
-            queries: batch.queries,
-            operation: spec.operation,
-            maxResults: batchMaxItems,
-            searchStrategy: spec.searchStrategy,
-            publicationPeriod: extendedPublicationPeriod,
-          });
-          const batchCap =
-            remainingChargeUsd != null
-              ? remainingChargeUsd
-              : gate.maxTotalChargeUsd;
-          const collected = await runActorAndCollect(client, {
-            input: mapped.input,
-            maxItems: batchMaxItems,
-            maxTotalChargeUsd: batchCap,
-            signal: spec.signal,
-            timeoutSecs: DEFAULT_RUN.timeoutSecs,
-            idempotencyKey: spec.idempotencyKey
-              ? `${spec.idempotencyKey}:ext:${batch.batchIndex}`
-              : undefined,
-          });
-          const mappedRows = mapApifyItems(collected.items).filter((row) => {
-            const url = String(row.sourcePostUrl || row.url || "")
-              .trim()
-              .toLowerCase();
-            if (url && seenUrls.has(url)) return false;
-            if (url) seenUrls.add(url);
-            return true;
-          });
-          remainingItemBudget = Math.max(
-            0,
-            remainingItemBudget - (collected.items?.length || 0)
-          );
-          const estimated =
-            ACTOR_PRICING.events.actorStartUsd +
-            Math.max(1, collected.items?.length || 0) *
-              ACTOR_PRICING.events.datasetItemUsd;
-          estimatedConsumedUsd += estimated;
-          if (remainingChargeUsd != null) {
-            remainingChargeUsd = Math.max(0, remainingChargeUsd - estimated);
-          }
-          extendedWindowMeta.batchesRun += 1;
-          extendedWindowMeta.rawPostsAdded += mappedRows.length;
-          rawRows = rawRows.concat(mappedRows);
-          if (targetGenuineLeads) {
-            const prelim = filterBuyerRelevance(
-              enrichMatches(rawRows, queries, {
-                categoryIds: spec.categoryIds,
-              }),
-              {
-                sortBy: spec.sortBy,
-                operation: spec.operation,
-                categoryIds: spec.categoryIds,
-                maxResults: finalCap,
-                qualificationMode: spec.qualificationMode,
-              }
-            );
-            if (
-              prelim.rows.filter((r) => r.qualifiedLead === true).length >=
-              targetGenuineLeads
-            ) {
-              stopReason = "genuine_target_reached";
-              remainingItemBudget = 0;
-            }
-          }
-          return {
-            queryCount: batch.queries.length,
-            rows: mappedRows,
-            runId: collected.runId,
-            status: collected.status,
-            partial: collected.partial,
-            actorSearch: mapped.input.search || null,
-            extendedWindow: true,
-          };
-        },
-      });
-      batchRun.extended = {
-        coverage: extendRun.coverage,
-        failed: extendRun.failed,
-      };
+          },
+        });
+        batchRun.extended = {
+          coverage: extendRun.coverage,
+          failed: extendRun.failed,
+        };
+      }
     }
   }
 
@@ -645,6 +699,19 @@ const search = async (spec = {}) => {
       duplicateMerges: deduped.duplicateMerges,
       stopReason,
       searchStrategy,
+      queryBatchSize: batchSize,
+      maxActorRequests,
+      configuredMaxActorRequests,
+      effectiveMaxActorRequests: maxActorRequests,
+      actorRequestsStarted:
+        peekActorRequestBudget(actorBudget.key)?.started ?? 0,
+      actorRequestsRemaining:
+        peekActorRequestBudget(actorBudget.key)?.remaining ?? 0,
+      estimatedSearchCoverage: {
+        plannedBatches: batchCount,
+        actorCap: maxActorRequests,
+        batchesCoveredIfCapped: Math.min(batchCount, maxActorRequests),
+      },
       targetGenuineLeads,
       actualGenuineLeads: limited.filter((r) => r.qualifiedLead === true).length,
       targetReached:

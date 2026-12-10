@@ -350,7 +350,13 @@ export const NODE_PARAMETER_SCHEMAS: Record<WorkflowNodeType, ParamDescriptor[]>
         expression: true,
         displayOptions: {
           hide: {
-            operator: ["is_empty", "is_not_empty", "truthy"],
+            operator: [
+              "is_empty",
+              "is_not_empty",
+              "truthy",
+              "is_false",
+              "is_not_false",
+            ],
           },
         },
       },
@@ -400,7 +406,13 @@ export const NODE_PARAMETER_SCHEMAS: Record<WorkflowNodeType, ParamDescriptor[]>
             expression: true,
             displayOptions: {
               hide: {
-                operator: ["is_empty", "is_not_empty", "truthy"],
+                operator: [
+              "is_empty",
+              "is_not_empty",
+              "truthy",
+              "is_false",
+              "is_not_false",
+            ],
               },
             },
           },
@@ -459,7 +471,13 @@ export const NODE_PARAMETER_SCHEMAS: Record<WorkflowNodeType, ParamDescriptor[]>
         expression: true,
         displayOptions: {
           hide: {
-            operator: ["is_empty", "is_not_empty", "truthy"],
+            operator: [
+              "is_empty",
+              "is_not_empty",
+              "truthy",
+              "is_false",
+              "is_not_false",
+            ],
           },
         },
       },

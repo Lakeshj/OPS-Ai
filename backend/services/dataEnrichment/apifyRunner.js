@@ -45,6 +45,7 @@ const runEnrichmentActor = async ({
   timeoutSecs = DEFAULT_RUN.timeoutSecs,
   fetchImpl = null,
   signal = null,
+  softFailOnActorError = true,
 }) => {
   const token = extractToken(credential);
   if (!token) {
@@ -68,13 +69,31 @@ const runEnrichmentActor = async ({
     actorId,
   });
 
-  const started = await client.startRun(input, {
-    timeoutSecs,
-    memoryMbytes,
-    maxItems,
-    maxTotalChargeUsd,
-    signal,
-  });
+  let started;
+  try {
+    started = await client.startRun(input, {
+      timeoutSecs,
+      memoryMbytes,
+      maxItems,
+      maxTotalChargeUsd,
+      signal,
+    });
+  } catch (err) {
+    // Fatal auth / credential failures must not soft-succeed as partial enrichment.
+    if (
+      err?.code === "LINKEDIN_LEAD_APIFY_CREDENTIAL_INVALID" ||
+      err?.code === "LINKEDIN_LEAD_APIFY_PERMISSION_DENIED"
+    ) {
+      throw new AppError(
+        err.message || "Apify credentials are invalid.",
+        err.statusCode || 400,
+        err.code === "LINKEDIN_LEAD_APIFY_PERMISSION_DENIED"
+          ? "DATA_ENRICHMENT_APIFY_PERMISSION_DENIED"
+          : "DATA_ENRICHMENT_APIFY_CREDENTIAL_INVALID"
+      );
+    }
+    throw err;
+  }
   let runData = started.body?.data || started.body;
   if (!runData?.id) {
     throw new AppError(
@@ -110,6 +129,18 @@ const runEnrichmentActor = async ({
       }
       if (Date.now() - startedAt > DEFAULT_RUN.maxPollMs) {
         await abortActor();
+        if (softFailOnActorError !== false) {
+          return {
+            runId,
+            status: "TIMED-OUT",
+            datasetId: null,
+            items: [],
+            empty: true,
+            actorFailed: true,
+            failureReason: "Apify enrichment run timed out.",
+            failureCode: "DATA_ENRICHMENT_APIFY_TIMEOUT",
+          };
+        }
         throw new AppError(
           "Apify enrichment run timed out.",
           408,
@@ -125,19 +156,55 @@ const runEnrichmentActor = async ({
     if (signal) signal.removeEventListener("abort", onCancel);
   }
 
+  // Optional company/profile enrichment must not abort the whole workflow when
+  // the Actor FAILS (e.g. LinkedIn blocks → statusMessage about residential
+  // proxies). Callers that need hard-fail can set softFailOnActorError=false.
+  const softFail = softFailOnActorError !== false;
+
   if (status === "FAILED") {
-    throw new AppError(
-      runData.statusMessage || "Apify enrichment Actor failed.",
-      502,
-      "DATA_ENRICHMENT_APIFY_RUN_FAILED"
-    );
+    const message =
+      runData.statusMessage || "Apify enrichment Actor failed.";
+    if (!softFail) {
+      throw new AppError(message, 502, "DATA_ENRICHMENT_APIFY_RUN_FAILED");
+    }
+    return {
+      runId,
+      status,
+      datasetId: runData.defaultDatasetId || null,
+      items: [],
+      empty: true,
+      actorFailed: true,
+      failureReason: message,
+      failureCode: "DATA_ENRICHMENT_APIFY_RUN_FAILED",
+    };
   }
   if (status === "ABORTED") {
-    throw new AppError(
-      "Apify enrichment run was aborted.",
-      499,
-      "DATA_ENRICHMENT_APIFY_CANCELLED"
-    );
+    // User cancellation is never a soft success.
+    if (signal?.aborted) {
+      throw new AppError(
+        "Apify enrichment run was cancelled.",
+        499,
+        "DATA_ENRICHMENT_APIFY_CANCELLED"
+      );
+    }
+    // Provider-side abort on optional enrichment: soft-fail and preserve leads.
+    if (!softFail) {
+      throw new AppError(
+        "Apify enrichment run was aborted by the provider.",
+        502,
+        "DATA_ENRICHMENT_APIFY_ABORTED"
+      );
+    }
+    return {
+      runId,
+      status,
+      datasetId: runData.defaultDatasetId || null,
+      items: [],
+      empty: true,
+      actorFailed: true,
+      failureReason: "Apify enrichment run was aborted by the provider.",
+      failureCode: "DATA_ENRICHMENT_APIFY_ABORTED",
+    };
   }
 
   const datasetId = runData.defaultDatasetId || null;
