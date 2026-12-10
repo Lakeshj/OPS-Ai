@@ -10,6 +10,11 @@ const { getCachedDurable, setCachedDurable } = require("./durableCache");
 
 const DEFAULT_PROFILE_CHUNK = 10;
 const DEFAULT_COMPANY_CHUNK = 10;
+/** Temporary cooldown after company Actor FAILED/empty — avoid immediate re-bill. */
+const COMPANY_MISS_TTL_MS = 6 * 60 * 60 * 1000;
+
+const isCompanyMissMarker = (row) =>
+  Boolean(row && typeof row === "object" && row.__opsaiCompanyMiss === true);
 
 const normKey = (value) =>
   String(value || "")
@@ -229,9 +234,29 @@ const createApifyLookupSession = ({
     return cached;
   };
 
+  const rememberCompanyMiss = async (identityKey, meta = {}) => {
+    const key = String(identityKey || "").trim();
+    if (!key) return;
+    await setCachedDurable(
+      companyKeyParts(key),
+      {
+        __opsaiCompanyMiss: true,
+        failedAt: new Date().toISOString(),
+        status: meta.status || null,
+        failureCode: meta.failureCode || null,
+      },
+      COMPANY_MISS_TTL_MS
+    );
+  };
+
   const getCachedCompany = async (identityKey) => {
     const cached = await getCachedDurable(companyKeyParts(identityKey));
     if (!cached) return null;
+    // Recent FAILED/empty cooldown — treat as cache hit for spend control.
+    if (isCompanyMissMarker(cached)) {
+      cacheHits += 1;
+      return cached;
+    }
     // Revalidate before reuse — reject contaminated / mismatched cache rows.
     if (!companyIdentitiesMatch(identityKey, cached)) {
       return null;
@@ -461,6 +486,7 @@ const createApifyLookupSession = ({
       }
       const items = collected.items || [];
       let matched = 0;
+      const actorFailed = collected.actorFailed === true;
       for (let i = 0; i < chunk.length; i += 1) {
         const key = chunk[i];
         // Always mark — prevent duplicate company Actor charges on miss / FAILED.
@@ -469,9 +495,13 @@ const createApifyLookupSession = ({
         if (row) {
           matched += 1;
           await setCachedDurable(companyKeyParts(key), row, cacheTtlMs);
+        } else if (actorFailed || items.length === 0) {
+          await rememberCompanyMiss(key, {
+            status: collected.status || "FAILED",
+            failureCode: collected.failureCode || null,
+          });
         }
       }
-      const actorFailed = collected.actorFailed === true;
       lastCompanyRun = {
         actorRunId: collected.runId || null,
         datasetId: collected.datasetId || null,
@@ -571,7 +601,10 @@ const createApifyLookupSession = ({
     if (companyInflight.has(key)) return companyInflight.get(key);
     const work = (async () => {
       const cached = await getCachedCompany(key);
-      if (cached) return cached;
+      if (cached) {
+        if (isCompanyMissMarker(cached)) return null;
+        return cached;
+      }
       if (fixtureCompany) {
         if (!companyIdentitiesMatch(key, fixtureCompany)) return null;
         await setCachedDurable(companyKeyParts(key), fixtureCompany, cacheTtlMs);
@@ -596,12 +629,22 @@ const createApifyLookupSession = ({
         signal,
         softFailOnActorError: true,
       });
-      if (collected.actorFailed) {
+      if (collected.actorFailed || !collected.items?.length) {
         companyBatchAttempted.add(key);
+        await rememberCompanyMiss(key, {
+          status: collected.status || "FAILED",
+          failureCode: collected.failureCode || null,
+        });
         return null;
       }
       const company = pickCompanyRow(collected.items, key);
       if (company) await setCachedDurable(companyKeyParts(key), company, cacheTtlMs);
+      else {
+        await rememberCompanyMiss(key, {
+          status: collected.status || "SUCCEEDED",
+          failureCode: "COMPANY_IDENTITY_UNMATCHED",
+        });
+      }
       return company;
     })().finally(() => {
       companyInflight.delete(key);
@@ -629,6 +672,8 @@ const createApifyLookupSession = ({
 
 module.exports = {
   createApifyLookupSession,
+  isCompanyMissMarker,
+  COMPANY_MISS_TTL_MS,
   chunkArray,
   pickProfileRow,
   pickProfileRowAtIndex,

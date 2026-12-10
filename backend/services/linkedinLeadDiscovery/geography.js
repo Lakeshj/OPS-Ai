@@ -237,8 +237,36 @@ const reevaluateMarketEligibility = (row, excludedMarkets = []) => {
 };
 
 /**
+ * Separates phrase from location so Actor search can quote the phrase only:
+ * `"Looking for a digital marketing agency" India`
+ * Never embed location inside the quoted phrase (empty-result regression).
+ */
+const GEO_LOC_SEP = "\u001e";
+
+const splitGeoLocationSuffix = (query) => {
+  const s = String(query || "");
+  const i = s.indexOf(GEO_LOC_SEP);
+  if (i < 0) return { phrase: s.trim(), location: null };
+  return {
+    phrase: s.slice(0, i).trim(),
+    location: s.slice(i + GEO_LOC_SEP.length).trim() || null,
+  };
+};
+
+const stripGeoLocationSuffix = (query) => splitGeoLocationSuffix(query).phrase;
+
+const withGeoLocationSuffix = (phrase, location) => {
+  const p = String(phrase || "").trim();
+  const loc = String(location || "").trim();
+  if (!p) return "";
+  if (!loc) return p;
+  return `${p}${GEO_LOC_SEP}${loc}`;
+};
+
+/**
  * Add location-oriented search suffixes for India-first / priority modes.
  * Additive query variants only — never unsupported Actor filters.
+ * Location is attached via GEO_LOC_SEP (outside phrase quotes at Actor mapping).
  */
 const applyGeographicSearchAllocation = (
   queries,
@@ -267,15 +295,29 @@ const applyGeographicSearchAllocation = (
       : COUNTRY_ALIASES[primary]?.[0] || primary;
   const share = Math.min(Math.max(Number(indiaSharePercent) || 70, 0), 100);
   const focusCount = Math.max(1, Math.round((list.length * share) / 100));
+  // Build India-focused and global pools, then interleave so small Actor caps
+  // (e.g. Max Actor Requests 4–5) still execute both geographies.
+  const indiaPool = [];
+  const globalPool = [];
+  for (let i = 0; i < list.length; i += 1) {
+    if (i < focusCount) indiaPool.push(withGeoLocationSuffix(list[i], suffix));
+    else globalPool.push(list[i]);
+  }
   const out = [];
   const suffixesApplied = [];
-  for (let i = 0; i < list.length; i += 1) {
-    if (i < focusCount) {
-      const q = `${list[i]} ${suffix}`.trim();
-      out.push(q);
+  let iIndia = 0;
+  let iGlobal = 0;
+  // ~7 India : 3 global cadence matches default 70% share without starving global.
+  while (iIndia < indiaPool.length || iGlobal < globalPool.length) {
+    for (let k = 0; k < 7 && iIndia < indiaPool.length; k += 1) {
+      out.push(indiaPool[iIndia]);
       suffixesApplied.push(suffix);
-    } else {
-      out.push(list[i]);
+      iIndia += 1;
+    }
+    for (let k = 0; k < 3 && iGlobal < globalPool.length; k += 1) {
+      out.push(globalPool[iGlobal]);
+      suffixesApplied.push(null);
+      iGlobal += 1;
     }
   }
   return {
@@ -286,6 +328,7 @@ const applyGeographicSearchAllocation = (
       focusSharePercent: share,
       indiaFocused: focusCount,
       global: Math.max(0, list.length - focusCount),
+      interleaved: true,
     },
     locationSuffixesApplied: suffixesApplied,
   };
@@ -293,6 +336,10 @@ const applyGeographicSearchAllocation = (
 
 module.exports = {
   COUNTRY_ALIASES,
+  GEO_LOC_SEP,
+  splitGeoLocationSuffix,
+  stripGeoLocationSuffix,
+  withGeoLocationSuffix,
   normalizeGeoMode,
   normalizeCountryCode,
   parseCountryList,

@@ -141,6 +141,10 @@ const {
     assert.equal(mapped.input.mode, "post-search");
     assert.ok(!("country" in mapped.input));
     assert.ok(!("geo" in mapped.input));
+    // Location must stay outside quoted phrase (not `"… agency India"`).
+    assert.match(mapped.input.search, /"Looking for SEO agency" India/);
+    const quoted = mapped.input.search.match(/^"([^"]*)"/);
+    assert.ok(quoted && !/\bIndia\b/i.test(quoted[1]));
   });
 
   await check("M13214-6 Excluded markets: author-only never excludes", () => {

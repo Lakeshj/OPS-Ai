@@ -25,6 +25,18 @@ const sortFacet = (sortBy) =>
 const INTENTISH_RE =
   /^(looking for|need(?: an?)?|seeking|hiring|recommend|suggest|outsourcing|require)/i;
 
+const {
+  splitGeoLocationSuffix,
+} = require("../geography");
+
+/** Quote phrase only; keep geo location as a separate unquoted token. */
+const formatSearchPart = (raw) => {
+  const { phrase, location } = splitGeoLocationSuffix(raw);
+  if (!phrase) return "";
+  const quoted = /\s/.test(phrase) ? `"${phrase}"` : phrase;
+  return location ? `${quoted} ${location}` : quoted;
+};
+
 const buildSearchQuery = (queries, { preferIntentFirst = false } = {}) => {
   let parts = (Array.isArray(queries) ? queries : [])
     .map((q) => String(q || "").trim())
@@ -32,14 +44,15 @@ const buildSearchQuery = (queries, { preferIntentFirst = false } = {}) => {
   if (!parts.length) return "";
   if (preferIntentFirst && parts.length > 1) {
     parts = [
-      ...parts.filter((q) => INTENTISH_RE.test(q)),
-      ...parts.filter((q) => !INTENTISH_RE.test(q)),
+      ...parts.filter((q) => INTENTISH_RE.test(splitGeoLocationSuffix(q).phrase)),
+      ...parts.filter((q) => !INTENTISH_RE.test(splitGeoLocationSuffix(q).phrase)),
     ];
   }
-  if (parts.length === 1) return parts[0];
+  if (parts.length === 1) return formatSearchPart(parts[0]);
   // Boolean OR keeps multi-keyword batches in one authorized Actor run.
   // Actor-supported operators only — no unsupported LinkedIn search syntax.
-  return parts.map((q) => (/\s/.test(q) ? `"${q}"` : q)).join(" OR ");
+  // Geo location stays outside quotes: `"phrase" India` not `"phrase India"`.
+  return parts.map((q) => formatSearchPart(q)).filter(Boolean).join(" OR ");
 };
 
 /**

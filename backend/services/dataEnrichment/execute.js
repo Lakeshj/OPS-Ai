@@ -32,6 +32,28 @@ const resolveMappedInput = (item, inputMap = {}) => {
   return out;
 };
 
+/**
+ * Skip paid Apify enrichment for confirmed non-sales rows.
+ * Uncertain / potential / qualified opportunities remain enrichable for review.
+ */
+const shouldSkipPaidEnrichment = (base) => {
+  if (!base || typeof base !== "object") return false;
+  if (base.salesOutputEligible === false) return true;
+  if (base.marketExclusion?.exclude === true) return true;
+  const cls = String(
+    base._relevance?.classification || base.opportunityClass || ""
+  ).toLowerCase();
+  if (
+    cls === "recruitment" ||
+    cls === "seller_promo" ||
+    cls === "informational" ||
+    cls === "irrelevant"
+  ) {
+    return true;
+  }
+  return false;
+};
+
 const providerSupportsOperation = (providerId, operation) => {
   const p = PROVIDERS[providerId];
   if (!p) return { supported: false, code: "DATA_ENRICHMENT_PROVIDER_UNKNOWN" };
@@ -235,12 +257,17 @@ const enrichItems = async ({
     });
     const profileUrls = [];
     const companyKeys = [];
+    let skippedPaidEnrichment = 0;
     for (let pi = 0; pi < slice.length; pi += 1) {
       const raw = slice[pi];
       const base =
         raw && typeof raw === "object" && raw.json && typeof raw.json === "object"
           ? cloneJson(raw.json)
           : cloneJson(raw || {});
+      if (shouldSkipPaidEnrichment(base)) {
+        skippedPaidEnrichment += 1;
+        continue;
+      }
       const mapped = resolveMappedInput(base, inputMap);
       const identity = resolveIdentity(mapped, base);
       let missing = useMissingOnly
@@ -270,6 +297,14 @@ const enrichItems = async ({
           "";
         if (ck) companyKeys.push(ck);
       }
+    }
+    if (skippedPaidEnrichment) {
+      report.externalRequestsAvoided += skippedPaidEnrichment;
+      diag("skip_paid_enrichment", {
+        skippedPaidEnrichment,
+        reason:
+          "Confirmed non-sales / recruitment / excluded-market rows skip Apify profile/company Actors",
+      });
     }
     diag("progress", {
       stage: "prefetch_profiles",
@@ -608,7 +643,11 @@ const enrichItems = async ({
           }
         }
       } else if (provider === "apify") {
-        if (report.providerRequests >= lookupCap) {
+        if (shouldSkipPaidEnrichment(base)) {
+          itemStatus.reason = "skip_paid_enrichment_non_sales";
+          report.externalRequestsAvoided =
+            (report.externalRequestsAvoided || 0) + 1;
+        } else if (report.providerRequests >= lookupCap) {
           itemStatus.status = "skipped";
           itemStatus.reason = "max_external_lookups_reached";
           report.skipped += 1;
@@ -975,6 +1014,7 @@ const enrichItems = async ({
 
 module.exports = {
   enrichItems,
+  shouldSkipPaidEnrichment,
   providerSupportsOperation,
   resolveMappedInput,
   runProvider,

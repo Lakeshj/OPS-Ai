@@ -87,6 +87,12 @@ const RECRUITMENT_RE = [
   /\bhiring\s+(?:a\s+)?(?:seo|content|marketing|paid ads|social media|digital marketing)\s+(?:manager|specialist|executive|intern|associate|lead)\b/i,
   /\b(?:looking for|seeking)\s+(?:a\s+)?(?:seo|content|marketing|paid ads|social media|digital marketing)\s+(?:manager|specialist|executive|intern|associate)\s+(?:to join|for our (?:in[- ]house|internal|team))\b/i,
   /\b(?:in[- ]house|full[- ]time|permanent)\s+(?:seo|marketing|content|ads)\s+(?:role|position|hire)\b/i,
+  // Individual employment / freelance staffing (not agency procurement).
+  /\bhiring\b.{0,100}\b(?:content creator|administrative assistant|admin assistant|virtual assistant|\bva\b|graphic designer|video editor|social media manager|community manager)\b/i,
+  /\b(?:freelance|part[- ]time|full[- ]time|contract)\b.{0,80}\b(?:employment|employee|staff(?:ing)?|role|position)\b/i,
+  /\b(?:send|submit|attach|share).{0,40}\b(?:your )?(?:resume|c\.?v\.?|curriculum vitae)\b/i,
+  /\b(?:resume|c\.?v\.?)\b.{0,50}\b(?:required|application|interview|apply|submission)\b/i,
+  /\b(?:interview process|job application|apply (?:via|through|with)|we(?:'| a)re (?:hiring|recruiting))\b/i,
 ];
 
 const INFORMATIONAL_RE = [
@@ -258,12 +264,15 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
       !genuineOutsource) ||
     (clientAcquisitionSeller && seller.n >= 1 && !genuineOutsource);
   // Job posts often contain "hiring … SEO" — treat as recruitment when HR signals dominate.
+  // Also catch employment hiring that otherwise matches direct_buyer via hiring+team/services.
+  const seekingExternalVendorProcurement =
+    /\b(?:looking for an? (?:agency|freelancer|consultant|partner|vendor)|outsource|outsourcing|recommend an? agency|white[- ]?label|hire an? (?:agency|freelancer|consultant))\b/i.test(
+      text
+    );
   const clearRecruitment =
     recruitment.n > 0 &&
     (seller.n === 0 || recruitment.n >= seller.n) &&
-    !/\b(?:looking for an? (?:agency|freelancer)|outsource|outsourcing|recommend an? agency|white[- ]?label)\b/i.test(
-      text
-    );
+    !seekingExternalVendorProcurement;
   const clearNetworkingOnly =
     networking.n > 0 &&
     !hasStrongBuyer &&

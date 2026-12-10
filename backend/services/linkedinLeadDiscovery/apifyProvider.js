@@ -64,12 +64,17 @@ const resolveClient = (spec = {}) => {
   });
 };
 
+const {
+  stripGeoLocationSuffix,
+} = require("./geography");
+
 const enrichMatches = (rows, queries, { categoryIds } = {}) =>
   (rows || []).map((row) => {
+    const matchQueries = (queries || []).map((q) => stripGeoLocationSuffix(q));
     const matchedKeywords =
       Array.isArray(row.matchedKeywords) && row.matchedKeywords.length
         ? row.matchedKeywords
-        : matchKeywordsInText(row.content || "", queries || []);
+        : matchKeywordsInText(row.content || "", matchQueries);
     const matchedPhrases =
       Array.isArray(row.matchedPhrases) && row.matchedPhrases.length
         ? row.matchedPhrases
