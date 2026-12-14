@@ -327,20 +327,30 @@ const scoreBuyerRelevance = (row, { categoryIds } = {}) => {
 
 /**
  * qualificationMode:
+ * - all / all_retrieved: return retrieved posts; classification is metadata only
  * - qualified (default for sortBy=relevant): only clear buyers / partnerships
  * - candidates (broader / sortBy=recent): may keep potential_buyer as candidates
  */
 const normalizeQualificationMode = (qualificationMode, sortMode) => {
   const raw = String(qualificationMode || "")
     .trim()
-    .toLowerCase();
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  if (
+    raw === "all" ||
+    raw === "all_posts" ||
+    raw === "all_retrieved" ||
+    raw === "all_retrieved_posts"
+  ) {
+    return "all";
+  }
   if (raw === "candidates" || raw === "broader" || raw === "candidate") {
     return "candidates";
   }
   if (raw === "qualified" || raw === "buyers" || raw === "strict") {
     return "qualified";
   }
-  // Infer from sort mode when unset.
+  // Infer from sort mode when unset (legacy behaviour).
   return sortMode === "relevant" ? "qualified" : "candidates";
 };
 
@@ -445,55 +455,91 @@ const filterBuyerRelevance = (
   let partnership = 0;
   let qualifiedCount = 0;
 
-  for (const row of raw) {
-    const scored = scoreBuyerRelevance(row, { categoryIds });
-    const okClass = acceptsClassification(
-      scored.classification,
-      sortMode,
-      qMode
-    );
-    const okScore = meetsScoreFloor(scored, sortMode, qMode);
-    if (!okClass || !okScore) {
-      if (scored.classification === "seller_promo") excluded.seller_promo += 1;
-      else if (scored.classification === "recruitment") excluded.recruitment += 1;
-      else if (scored.classification === "informational")
-        excluded.informational += 1;
-      else if (!okClass) excluded.irrelevant += 1;
-      else excluded.weak_intent += 1;
-      continue;
-    }
-    // Qualified mode drops non-qualified candidates entirely.
-    const qualified = isQualifiedLead(scored);
-    if (qMode === "qualified" && !qualified) {
-      excluded.weak_intent += 1;
-      continue;
-    }
-    if (scored.classification === "direct_buyer") directBuyer += 1;
-    else if (scored.classification === "potential_buyer") potentialBuyer += 1;
-    else if (scored.classification === "partnership") partnership += 1;
-    if (qualified) qualifiedCount += 1;
-
-    accepted.push({
-      ...row,
-      matchedIntentIds: Array.from(
-        new Set([
-          ...(Array.isArray(row.matchedIntentIds) ? row.matchedIntentIds : []),
-          ...scored.matchedIntentIds,
-        ])
-      ),
-      candidateOpportunity: true,
-      qualifiedLead: qualified,
-      _relevance: {
-        classification: scored.classification,
-        buyerScore: scored.buyerScore,
-        sellerScore: scored.sellerScore,
-        netScore: scored.netScore,
-        sortMode,
-        qualificationMode: qMode,
+  // All Retrieved Posts: keep posts; attach classification as metadata only.
+  // Explicit exclude keywords / date / identity / dedupe / resource limits apply elsewhere.
+  if (qMode === "all") {
+    for (const row of raw) {
+      const scored = scoreBuyerRelevance(row, { categoryIds });
+      const qualified = isQualifiedLead(scored);
+      if (scored.classification === "direct_buyer") directBuyer += 1;
+      else if (scored.classification === "potential_buyer") potentialBuyer += 1;
+      else if (scored.classification === "partnership") partnership += 1;
+      if (qualified) qualifiedCount += 1;
+      accepted.push({
+        ...row,
+        matchedIntentIds: Array.from(
+          new Set([
+            ...(Array.isArray(row.matchedIntentIds) ? row.matchedIntentIds : []),
+            ...scored.matchedIntentIds,
+          ])
+        ),
+        candidateOpportunity: true,
         qualifiedLead: qualified,
-        signals: scored.signals,
-      },
-    });
+        _relevance: {
+          classification: scored.classification,
+          buyerScore: scored.buyerScore,
+          sellerScore: scored.sellerScore,
+          netScore: scored.netScore,
+          sortMode,
+          qualificationMode: qMode,
+          qualifiedLead: qualified,
+          signals: scored.signals,
+          rejectionSkipped: true,
+        },
+      });
+    }
+  } else {
+    for (const row of raw) {
+      const scored = scoreBuyerRelevance(row, { categoryIds });
+      const okClass = acceptsClassification(
+        scored.classification,
+        sortMode,
+        qMode
+      );
+      const okScore = meetsScoreFloor(scored, sortMode, qMode);
+      if (!okClass || !okScore) {
+        if (scored.classification === "seller_promo") excluded.seller_promo += 1;
+        else if (scored.classification === "recruitment")
+          excluded.recruitment += 1;
+        else if (scored.classification === "informational")
+          excluded.informational += 1;
+        else if (!okClass) excluded.irrelevant += 1;
+        else excluded.weak_intent += 1;
+        continue;
+      }
+      // Qualified mode drops non-qualified candidates entirely.
+      const qualified = isQualifiedLead(scored);
+      if (qMode === "qualified" && !qualified) {
+        excluded.weak_intent += 1;
+        continue;
+      }
+      if (scored.classification === "direct_buyer") directBuyer += 1;
+      else if (scored.classification === "potential_buyer") potentialBuyer += 1;
+      else if (scored.classification === "partnership") partnership += 1;
+      if (qualified) qualifiedCount += 1;
+
+      accepted.push({
+        ...row,
+        matchedIntentIds: Array.from(
+          new Set([
+            ...(Array.isArray(row.matchedIntentIds) ? row.matchedIntentIds : []),
+            ...scored.matchedIntentIds,
+          ])
+        ),
+        candidateOpportunity: true,
+        qualifiedLead: qualified,
+        _relevance: {
+          classification: scored.classification,
+          buyerScore: scored.buyerScore,
+          sellerScore: scored.sellerScore,
+          netScore: scored.netScore,
+          sortMode,
+          qualificationMode: qMode,
+          qualifiedLead: qualified,
+          signals: scored.signals,
+        },
+      });
+    }
   }
 
   accepted.sort((a, b) => {
@@ -520,7 +566,9 @@ const filterBuyerRelevance = (
   return {
     rows: observed,
     diagnostics: {
-      applied: true,
+      applied: qMode !== "all",
+      relevanceRejection:
+        qMode === "all" ? "disabled_all_retrieved_posts" : "enabled",
       sortMode,
       qualificationMode: qMode,
       rawCount: raw.length,

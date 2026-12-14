@@ -12,6 +12,7 @@ const {
   matchKeywordsInText,
   matchMasterPhrases,
   resolveMatchedCategoryIds,
+  planActorKeywordCoverage,
 } = require("./keywordEngine");
 const { chunkQueries, runBatches } = require("./nativeCollection/queryBatcher");
 const { dedupeRows } = require("./nativeCollection/dedupe");
@@ -27,6 +28,7 @@ const { mapApifyItems } = require("./apify/mapResults");
 const {
   filterBuyerRelevance,
   shouldApplyBuyerFilter,
+  normalizeQualificationMode,
 } = require("./buyerRelevance");
 const {
   ACTOR_ID,
@@ -45,14 +47,16 @@ const {
   peekActorRequestBudget,
   markActorRequestBudgetStopped,
 } = require("./apify/actorRequestBudget");
+const {
+  RAW_POST_BUDGET_CAP,
+  MAX_ACTOR_REQUESTS_CAP,
+  defaultMaxActorRequests,
+  clampMaxLeads,
+} = require("./limits");
+const { normalizeSearchStrategy } = require("./buyerPriorityVariants");
 
 const ACTOR = getProviderDescriptor("apify");
 
-const defaultMaxActorRequests = (finalCap) =>
-  Math.min(
-    Math.max(Math.max(8, Math.min(24, Math.ceil(Number(finalCap) / 4) + 4)), 1),
-    40
-  );
 
 const resolveClient = (spec = {}) => {
   if (spec.apifyClient) return spec.apifyClient;
@@ -194,32 +198,39 @@ const search = async (spec = {}) => {
   }
 
   const queries = Array.isArray(spec.queries) ? spec.queries : [];
-  const searchStrategy = String(spec.searchStrategy || "existing")
-    .trim()
-    .toLowerCase();
-  // Buyer Priority: small coherent OR groups (not 1-per-Actor). batchSize=1
-  // caused excessive Actor starts (observed 64 runs / 2k+ raw items) while
-  // still allowing early noisy phrases to burn budget across many starts.
-  // Bounded groups keep buyer phrases first without N× Actor overhead.
+  const searchStrategy = normalizeSearchStrategy(spec.searchStrategy || "existing");
+  const qualificationMode = normalizeQualificationMode(
+    spec.qualificationMode,
+    String(spec.sortBy || "recent").toLowerCase() === "relevant"
+      ? "relevant"
+      : "recent"
+  );
+  // Buyer Priority: small coherent OR groups (not 1-per-Actor).
+  // Direct / Existing: OR groups of up to 5 for keyword coverage efficiency.
   const batchSize =
     searchStrategy === "buyer_priority"
       ? Math.min(Math.max(Number(spec.queryBatchSize) || 3, 2), 5)
       : Math.min(Math.max(Number(spec.queryBatchSize) || 5, 1), 10);
   const plan = chunkQueries(queries, batchSize);
-  // maxResults here is the effective final output target (may be > configured
-  // when leadLimitMode=per_category). Cap raw collection separately.
-  const finalCap = Math.min(Math.max(Number(spec.maxResults) || 25, 1), 500);
-  const configuredMaxLeads = Math.min(
-    Math.max(Number(spec.configuredMaxLeads) || finalCap, 1),
-    100
+  // Max Leads is an output ceiling (may exceed configured when per_category).
+  // Raw Apify fetch budget stays independently capped.
+  const finalCap = clampMaxLeads(spec.maxResults || 100, 100);
+  const configuredMaxLeads = clampMaxLeads(
+    spec.configuredMaxLeads != null ? spec.configuredMaxLeads : finalCap,
+    finalCap
   );
   const leadLimitMode =
     String(spec.leadLimitMode || "total").toLowerCase() === "per_category"
       ? "per_category"
       : "total";
   const applyBuyerFilter = shouldApplyBuyerFilter(spec.operation);
+  // Genuine-target early stop is advanced qualified discovery only.
+  const genuineStopAllowed =
+    searchStrategy !== "direct" && qualificationMode !== "all";
   const targetGenuineLeads =
-    spec.targetGenuineLeads != null && Number(spec.targetGenuineLeads) > 0
+    genuineStopAllowed &&
+    spec.targetGenuineLeads != null &&
+    Number(spec.targetGenuineLeads) > 0
       ? Math.min(Math.round(Number(spec.targetGenuineLeads)), finalCap)
       : null;
   const enableExtendedWindow = spec.enableExtendedPublicationWindow === true;
@@ -268,8 +279,12 @@ const search = async (spec = {}) => {
   // Never treat finalCap as an unlimited provider fetch allowance.
   // Do NOT auto-inflate beyond finalCap×2 — premature stop is diagnosed via stopReason.
   const rawBudget = Math.min(
-    Math.max(finalCap * (applyBuyerFilter ? 2 : 1), finalCap),
-    500
+    Math.max(
+      Math.min(finalCap, RAW_POST_BUDGET_CAP) *
+        (applyBuyerFilter && qualificationMode !== "all" ? 2 : 1),
+      Math.min(finalCap, RAW_POST_BUDGET_CAP)
+    ),
+    RAW_POST_BUDGET_CAP
   );
 
   // Distribute per-batch maxItems so early queries cannot alone consume the
@@ -280,7 +295,10 @@ const search = async (spec = {}) => {
   // node value wins; otherwise computed default for backward compatibility.
   const configuredMaxActorRequests =
     spec.maxActorRequests != null && Number(spec.maxActorRequests) > 0
-      ? Math.min(Math.max(Math.round(Number(spec.maxActorRequests)), 1), 40)
+      ? Math.min(
+          Math.max(Math.round(Number(spec.maxActorRequests)), 1),
+          MAX_ACTOR_REQUESTS_CAP
+        )
       : null;
   const maxActorRequests =
     configuredMaxActorRequests != null
@@ -716,7 +734,17 @@ const search = async (spec = {}) => {
         plannedBatches: batchCount,
         actorCap: maxActorRequests,
         batchesCoveredIfCapped: Math.min(batchCount, maxActorRequests),
+        ...planActorKeywordCoverage({
+          queries,
+          searchStrategy,
+          maxActorRequests,
+          queryBatchSize: batchSize,
+        }),
       },
+      configuredMaxLeads,
+      finalCap,
+      rawPostBudget: rawBudget,
+      qualificationMode,
       targetGenuineLeads,
       actualGenuineLeads: limited.filter((r) => r.qualifiedLead === true).length,
       targetReached:

@@ -18,7 +18,14 @@ const {
   normalizeGeoMode,
   applyGeographicSearchAllocation,
   parseCountryList,
+  stripGeoLocationSuffix,
 } = require("./geography");
+const {
+  MAX_LEADS_HARD_CAP,
+  clampMaxLeads,
+} = require("./limits");
+const { chunkQueries } = require("./nativeCollection/queryBatcher");
+const { buildSearchQuery } = require("./apify/inputMapper");
 
 const normalizeKey = (value) =>
   String(value || "")
@@ -47,7 +54,7 @@ const allocateCategoryTargets = ({
   leadLimitMode = "total",
 } = {}) => {
   const mode = normalizeLeadLimitMode(leadLimitMode);
-  const max = Math.min(Math.max(Number(maxLeads) || 25, 1), 500);
+  const max = clampMaxLeads(maxLeads, 100);
   const ids = (Array.isArray(categoryIds) ? categoryIds : []).filter((id) =>
     CATEGORY_BY_ID[id]
   );
@@ -73,7 +80,7 @@ const allocateCategoryTargets = ({
       configuredMaxLeads: max,
       selectedCategoryCount: n,
       categorySearchTargets: targets,
-      effectiveMaxOutput: Math.min(potential, 500),
+      effectiveMaxOutput: Math.min(potential, MAX_LEADS_HARD_CAP),
       potentialMaxOutput: potential,
       completeCategoryCoverage: true,
     };
@@ -218,9 +225,14 @@ const buildSearchQueries = ({
   indiaSharePercent = 70,
 } = {}) => {
   const selectedCategoryIds = resolveCategoryIds(categoryIds);
-  const intents = resolveIntentIds(intentIds, intentExpansion === true);
   const strategy = normalizeSearchStrategy(searchStrategy);
-  const geo = normalizeGeoMode(geoMode);
+  // Direct Keyword Search: masters + additional only — no intent / buyer / geo rewrite.
+  const directMode = strategy === "direct";
+  const intents = resolveIntentIds(
+    intentIds,
+    !directMode && intentExpansion === true
+  );
+  const geo = directMode ? "global" : normalizeGeoMode(geoMode);
   const originals = [];
   const expanded = [];
   const matchedCategories = [];
@@ -296,9 +308,13 @@ const buildSearchQueries = ({
     });
   }
 
-  // M13.2.14 — Buyer Priority prepends additive variants; masters remain.
+  // Buyer Priority prepends additive variants; masters remain. Never for Direct.
   let buyerPriorityVariantsAdded = 0;
-  if (strategy === "buyer_priority" && perCategoryLists.length) {
+  if (
+    !directMode &&
+    strategy === "buyer_priority" &&
+    perCategoryLists.length
+  ) {
     const before = perCategoryLists.reduce(
       (n, e) => n + (e.queries?.length || 0),
       0
@@ -368,12 +384,14 @@ const buildSearchQueries = ({
   }
 
   // Geographic search allocation (location-oriented query suffixes only).
+  // Direct Keyword Search never appends geography to configured keywords.
   let geoAllocation = {
     mode: geo,
     indiaFocused: 0,
     global: queries.length,
+    interleaved: false,
   };
-  if (geo !== "global" && queries.length) {
+  if (!directMode && geo !== "global" && queries.length) {
     const geoPlan = applyGeographicSearchAllocation(queries, {
       geoMode: geo,
       priorityCountries: parseCountryList(priorityCountries),
@@ -408,6 +426,75 @@ const buildSearchQueries = ({
     additionalKeywordCount: additionalCount,
     additionalKeywords: additionalParsed,
     leadLimit: limitPlan,
+    directMode,
+  };
+};
+
+/**
+ * Plan which configured keywords are covered under an Actor request cap.
+ * Uses the same OR-batching rules as Apify discovery (no live Actor start).
+ */
+const planActorKeywordCoverage = ({
+  queries = [],
+  configuredKeywords = null,
+  searchStrategy = "existing",
+  maxActorRequests = 4,
+  queryBatchSize = null,
+} = {}) => {
+  const strategy = normalizeSearchStrategy(searchStrategy);
+  const batchSize =
+    queryBatchSize != null
+      ? Math.min(Math.max(Number(queryBatchSize) || 5, 1), 10)
+      : strategy === "buyer_priority"
+        ? 3
+        : strategy === "direct"
+          ? 5
+          : 5;
+  const list = Array.isArray(queries) ? queries.map(String) : [];
+  const configured = uniquePreserveOrder(
+    Array.isArray(configuredKeywords) && configuredKeywords.length
+      ? configuredKeywords.map(String)
+      : list.map((q) => stripGeoLocationSuffix(q))
+  );
+  const plan = chunkQueries(list, batchSize);
+  const cap = Math.min(
+    Math.max(Math.round(Number(maxActorRequests) || 0), 0),
+    plan.batchCount || 0
+  );
+  const executedBatches = plan.batches.slice(0, cap);
+  const searchedQueries = executedBatches.flatMap((b) => b.queries || []);
+  const searchedKeys = new Set(
+    searchedQueries.map((q) => normalizeKey(stripGeoLocationSuffix(q)))
+  );
+  const searchedKeywords = configured.filter((k) =>
+    searchedKeys.has(normalizeKey(k))
+  );
+  const unsearchedKeywords = configured.filter(
+    (k) => !searchedKeys.has(normalizeKey(k))
+  );
+  const actorSearches = executedBatches.map((b, i) => ({
+    batchIndex: i,
+    queryCount: (b.queries || []).length,
+    search: buildSearchQuery(b.queries || []),
+    queries: b.queries || [],
+  }));
+  return {
+    searchStrategy: strategy,
+    configuredKeywordCount: configured.length,
+    uniqueConfiguredKeywords: configured,
+    plannedQueryCount: list.length,
+    plannedActorStarts: plan.batchCount,
+    queryBatchSize: batchSize,
+    maxActorRequests: Number(maxActorRequests) || 0,
+    actorStartsUnderCap: executedBatches.length,
+    searchedKeywordCount: searchedKeywords.length,
+    unsearchedKeywordCount: unsearchedKeywords.length,
+    searchedKeywords,
+    unsearchedKeywords,
+    coverageRatio:
+      configured.length > 0 ? searchedKeywords.length / configured.length : 1,
+    incompleteCoverage: unsearchedKeywords.length > 0,
+    actorSearches,
   };
 };
 
@@ -691,6 +778,7 @@ const resolveMatchedCategoryIds = (
 
 module.exports = {
   buildSearchQueries,
+  planActorKeywordCoverage,
   resolveCategoryIds,
   resolveIntentIds,
   matchKeywordsInText,

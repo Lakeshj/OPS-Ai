@@ -73,6 +73,18 @@ const normalizeSearchStrategy = (value) => {
   if (raw === "buyer_priority" || raw === "buyerpriority" || raw === "buyer") {
     return "buyer_priority";
   }
+  if (
+    raw === "direct" ||
+    raw === "direct_keyword" ||
+    raw === "direct_keyword_search" ||
+    raw === "direct_keywords"
+  ) {
+    return "direct";
+  }
+  if (raw === "existing" || raw === "existing_search" || raw === "") {
+    return "existing";
+  }
+  // Unknown explicit values fall back to existing (never invent a new strategy).
   return "existing";
 };
 

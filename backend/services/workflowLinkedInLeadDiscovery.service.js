@@ -64,10 +64,11 @@ const sanitizeLinkedInLeadDiscoveryNodeData = (data) => {
     next.dataProvider = normalizeProviderId(next.dataProvider);
   }
   if (next.maxResults != null) {
+    const {
+      clampMaxLeads,
+    } = require("./linkedinLeadDiscovery/limits");
     const n = Number(next.maxResults);
-    next.maxResults = Number.isFinite(n)
-      ? Math.min(Math.max(Math.floor(n), 1), 100)
-      : 25;
+    next.maxResults = Number.isFinite(n) ? clampMaxLeads(n, 100) : 100;
   }
   if (next.leadLimitMode != null) {
     const m = String(next.leadLimitMode).trim().toLowerCase();
@@ -137,13 +138,27 @@ const sanitizeLinkedInLeadDiscoveryNodeData = (data) => {
     // keep categoryIds
   }
   if (next.qualificationMode != null) {
-    const q = String(next.qualificationMode).trim().toLowerCase();
-    next.qualificationMode =
-      q === "candidates" || q === "broader" || q === "candidate"
-        ? "candidates"
-        : q === "qualified" || q === "buyers" || q === "strict"
-          ? "qualified"
-          : q || null;
+    const q = String(next.qualificationMode)
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_");
+    if (
+      q === "all" ||
+      q === "all_posts" ||
+      q === "all_retrieved" ||
+      q === "all_retrieved_posts"
+    ) {
+      next.qualificationMode = "all";
+    } else if (q === "candidates" || q === "broader" || q === "candidate") {
+      next.qualificationMode = "candidates";
+    } else if (q === "qualified" || q === "buyers" || q === "strict") {
+      next.qualificationMode = "qualified";
+    } else if (!q) {
+      next.qualificationMode = null;
+    } else {
+      // Unknown: leave as-is only if already a known token; else null.
+      next.qualificationMode = null;
+    }
   }
   if (next.dedupePolicy != null) {
     const d = String(next.dedupePolicy).trim().toLowerCase();
@@ -182,9 +197,14 @@ const sanitizeLinkedInLeadDiscoveryNodeData = (data) => {
       Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), 500) : null;
   }
   if (next.maxActorRequests != null && next.maxActorRequests !== "") {
+    const {
+      MAX_ACTOR_REQUESTS_CAP,
+    } = require("./linkedinLeadDiscovery/limits");
     const n = Number(next.maxActorRequests);
     next.maxActorRequests =
-      Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), 40) : null;
+      Number.isFinite(n) && n > 0
+        ? Math.min(Math.round(n), MAX_ACTOR_REQUESTS_CAP)
+        : null;
   }
   if (next.extendedPublicationPeriod != null) {
     next.extendedPublicationPeriod = String(
@@ -442,20 +462,28 @@ const executeLinkedInLeadDiscoveryNode = async (node, context) => {
     });
   }
 
+  const {
+    normalizeSearchStrategy,
+  } = require("./linkedinLeadDiscovery/buyerPriorityVariants");
+  const resolvedStrategy = normalizeSearchStrategy(
+    data.searchStrategy || "existing"
+  );
   const queryPlan = buildSearchQueries({
     mode: OPERATIONS[operation].mode,
     categoryIds: data.categoryIds,
     customKeywords: data.customKeywords || data.searchKeywords,
     additionalKeywords: data.additionalKeywords,
     keywordOverrides: data.keywordOverrides,
-    intentExpansion: data.intentExpansion === true,
+    intentExpansion:
+      resolvedStrategy === "direct" ? false : data.intentExpansion === true,
     intentIds: data.intentIds,
     maxQueries: data.maxQueries || 500,
     leadLimitMode: data.leadLimitMode || "total",
-    maxLeads: data.maxResults || 25,
+    maxLeads: data.maxResults || 100,
     balanceCategories: true,
-    searchStrategy: data.searchStrategy || "existing",
-    geoMode: data.geoMode || "global",
+    searchStrategy: resolvedStrategy,
+    geoMode:
+      resolvedStrategy === "direct" ? "global" : data.geoMode || "global",
     priorityCountries: data.priorityCountries || ["IN"],
     indiaSharePercent: data.indiaSharePercent != null ? data.indiaSharePercent : 70,
   });
@@ -814,7 +842,9 @@ const wrapResult = async (
       ? "Qualified buyers only"
       : qModeResolved === "candidates"
         ? "Broader candidates"
-        : "Qualification mode not recorded";
+        : qModeResolved === "all"
+          ? "All retrieved posts"
+          : "Qualification mode not recorded";
   return {
     items,
     output: {
@@ -878,13 +908,17 @@ const wrapResult = async (
           ? `Qualified buyers only — ${qualifiedCount} qualified of ${items.length} returned. Observation genuine=${genuineObsCount}, potential=${potentialObsCount}.`
           : qModeResolved === "candidates"
             ? `Broader candidates — ${items.length} opportunities (${qualifiedCount} marked qualifiedLead=true).`
-            : phraseCoverage?.fullCoverage
-              ? "All selected mandatory phrases were submitted to the provider."
-              : "Results are public-post opportunities. Phrase coverage may be partial when query limits truncate the plan.",
+            : qModeResolved === "all"
+              ? `All retrieved posts — ${items.length} returned without mandatory relevance rejection (${qualifiedCount} marked qualifiedLead=true as metadata).`
+              : phraseCoverage?.fullCoverage
+                ? "All selected mandatory phrases were submitted to the provider."
+                : "Results are public-post opportunities. Phrase coverage may be partial when query limits truncate the plan.",
       candidateNote:
         qModeResolved === "qualified"
           ? `Executed as Qualified buyers only (${qualificationLabel}).`
-          : "Broader candidate mode retains borderline opportunities with qualifiedLead=false where applicable.",
+          : qModeResolved === "all"
+            ? "All retrieved posts mode keeps classification as metadata; no automatic buyer/seller/recruitment rejection."
+            : "Broader candidate mode retains borderline opportunities with qualifiedLead=false where applicable.",
     },
   };
 };

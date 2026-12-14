@@ -79,6 +79,16 @@ type Props = {
   workspaceId?: string;
 };
 
+/** Must match backend `linkedinLeadDiscovery/limits.js` MAX_LEADS_HARD_CAP. */
+const MAX_LEADS_HARD_CAP = 25000;
+const MAX_ACTOR_REQUESTS_CAP = 40;
+
+const autoMaxActorRequests = (maxLeads: number) =>
+  Math.min(
+    Math.max(Math.max(8, Math.min(24, Math.ceil(Number(maxLeads) / 4) + 4)), 1),
+    MAX_ACTOR_REQUESTS_CAP
+  );
+
 function UsageProgressBar({
   title,
   bucket,
@@ -210,6 +220,7 @@ export function LinkedInLeadDiscoveryFields({
     | "connection_failed"
   >("idle");
   const [perigonTesting, setPerigonTesting] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const nativeSource = String(values.nativeSource || "perigon");
 
   useEffect(() => {
@@ -367,6 +378,40 @@ export function LinkedInLeadDiscoveryFields({
       .reduce((sum, c) => sum + c.keywordCount, 0);
   }, [catalog, selectedCategories]);
 
+  const additionalKeywordCount = useMemo(() => {
+    const list = Array.isArray(values.additionalKeywords)
+      ? values.additionalKeywords
+      : parseMultiKeywords(values.additionalKeywords);
+    return list.length;
+  }, [values.additionalKeywords]);
+
+  const excludeKeywordCount = useMemo(() => {
+    const list = Array.isArray(values.excludeKeywords)
+      ? values.excludeKeywords
+      : parseMultiKeywords(values.excludeKeywords);
+    return list.length;
+  }, [values.excludeKeywords]);
+
+  const searchStrategy = String(values.searchStrategy || "existing");
+  const isDirectSearch = searchStrategy === "direct";
+  const qualificationMode = String(
+    values.qualificationMode ||
+      (String(values.sortBy || "recent") === "relevant"
+        ? "qualified"
+        : "candidates")
+  );
+  const maxLeadsValue = Math.min(
+    Math.max(Number(values.maxResults) || 100, 1),
+    MAX_LEADS_HARD_CAP
+  );
+  const effectiveActorRequests =
+    values.maxActorRequests != null && Number(values.maxActorRequests) > 0
+      ? Math.min(
+          Math.max(Number(values.maxActorRequests), 1),
+          MAX_ACTOR_REQUESTS_CAP
+        )
+      : autoMaxActorRequests(maxLeadsValue);
+
   const showCategory = operation === "discover_by_category";
   const showCustom =
     operation === "discover_by_custom_keywords" ||
@@ -376,9 +421,15 @@ export function LinkedInLeadDiscoveryFields({
     operation === "discover_by_category" ||
     operation === "discover_by_custom_keywords";
   const showSearchFilters = operation !== "get_post_details";
+  const showDiscoveryAdvanced =
+    showSearchFilters &&
+    (operation === "discover_by_category" ||
+      operation === "discover_by_custom_keywords");
   const getPostSupported =
     dataProvider === "apify" ||
     (dataProvider === "opsai_native" && nativeSource !== "perigon");
+  const genuineTargetsDisabled =
+    isDirectSearch || qualificationMode === "all";
 
   return (
     <div className="space-y-3" data-linkedin-lead-discovery-fields="true">
@@ -1113,26 +1164,32 @@ export function LinkedInLeadDiscoveryFields({
                 : "s"}{" "}
               (takes precedence over included/master keywords).
             </p>
-            <div className="mt-1 flex flex-wrap gap-3 text-[10px] text-muted-foreground">
-              <label className="flex items-center gap-1">
-                <input
-                  type="radio"
-                  name="excludeMatchMode"
-                  checked={(values.excludeMatchMode || "phrase") === "phrase"}
-                  onChange={() => patch({ excludeMatchMode: "phrase" })}
-                />
-                Phrase / whole word
-              </label>
-              <label className="flex items-center gap-1">
-                <input
-                  type="radio"
-                  name="excludeMatchMode"
-                  checked={values.excludeMatchMode === "contains"}
-                  onChange={() => patch({ excludeMatchMode: "contains" })}
-                />
-                Contains text
-              </label>
-            </div>
+            {excludeKeywordCount > 0 ? (
+              <div className="mt-1 flex flex-wrap gap-3 text-[10px] text-muted-foreground">
+                <label className="flex items-center gap-1">
+                  <input
+                    type="radio"
+                    name="excludeMatchMode"
+                    checked={(values.excludeMatchMode || "phrase") === "phrase"}
+                    onChange={() => patch({ excludeMatchMode: "phrase" })}
+                  />
+                  Phrase / whole word
+                </label>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="radio"
+                    name="excludeMatchMode"
+                    checked={values.excludeMatchMode === "contains"}
+                    onChange={() => patch({ excludeMatchMode: "contains" })}
+                  />
+                  Contains text
+                </label>
+              </div>
+            ) : (
+              <p className="mt-1 text-[10px] text-muted-foreground">
+                Empty exclusions apply no keyword exclusions.
+              </p>
+            )}
           </div>
         </div>
       ) : null}
@@ -1159,42 +1216,6 @@ export function LinkedInLeadDiscoveryFields({
         </div>
       ) : null}
 
-      {showIntent ? (
-        <div className="space-y-2">
-          <label className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={values.intentExpansion === true}
-              onChange={(e) =>
-                patch({
-                  intentExpansion: e.target.checked,
-                  intentIds: e.target.checked
-                    ? selectedIntents.length
-                      ? selectedIntents
-                      : (catalog?.intentVariations || []).map((i) => i.id)
-                    : [],
-                })
-              }
-            />
-            Enable search intent expansion (15 variations)
-          </label>
-          {values.intentExpansion ? (
-            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-              {(catalog?.intentVariations || []).map((intent) => (
-                <label key={intent.id} className="flex items-center gap-2 text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={selectedIntents.includes(intent.id)}
-                    onChange={() => toggleIntent(intent.id)}
-                  />
-                  {intent.label}
-                </label>
-              ))}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
       {showPostDetails ? (
         <div>
           <Label className="text-[11px]">Post URL</Label>
@@ -1208,11 +1229,11 @@ export function LinkedInLeadDiscoveryFields({
       ) : null}
 
       {showSearchFilters ? (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <div>
             <Label className="text-[11px]">Publication period</Label>
             <Select
-              value={String(values.publicationPeriod || "past-week")}
+              value={String(values.publicationPeriod || "past-24h")}
               onValueChange={(v) => patch({ publicationPeriod: v })}
             >
               <SelectTrigger>
@@ -1248,19 +1269,36 @@ export function LinkedInLeadDiscoveryFields({
             <Input
               type="number"
               min={1}
-              max={100}
-              value={Number(values.maxResults || 25)}
-              onChange={(e) =>
-                patch({ maxResults: Number(e.target.value) || 25 })
-              }
+              max={MAX_LEADS_HARD_CAP}
+              value={Number(values.maxResults ?? 100)}
+              onChange={(e) => {
+                const raw = e.target.value.trim();
+                if (raw === "") {
+                  patch({ maxResults: 100 });
+                  return;
+                }
+                const n = Number(raw);
+                if (!Number.isFinite(n)) return;
+                patch({
+                  maxResults: Math.min(
+                    Math.max(Math.floor(n), 1),
+                    MAX_LEADS_HARD_CAP
+                  ),
+                });
+              }}
             />
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Output ceiling (1–{MAX_LEADS_HARD_CAP}). Not a guaranteed retrieval
+              count. Does not bypass Actor or spend limits. Unsupported values
+              are clamped to this range (not reset to 100).
+            </p>
           </div>
           <div>
             <Label className="text-[11px]">Max Actor Requests</Label>
             <Input
               type="number"
               min={1}
-              max={40}
+              max={MAX_ACTOR_REQUESTS_CAP}
               placeholder="Auto"
               value={
                 values.maxActorRequests != null
@@ -1273,230 +1311,410 @@ export function LinkedInLeadDiscoveryFields({
                   maxActorRequests:
                     raw === ""
                       ? null
-                      : Math.min(40, Math.max(1, Number(raw) || 1)),
+                      : Math.min(
+                          MAX_ACTOR_REQUESTS_CAP,
+                          Math.max(1, Number(raw) || 1)
+                        ),
                 });
               }}
             />
             <p className="mt-1 text-[10px] text-muted-foreground">
-              Caps newly started discovery Actors for this node. Leave empty for
-              the computed default (24 when Max leads is 100). Use a smaller
-              value (e.g. 4) for controlled testing without changing Max leads.
+              Caps newly started discovery Actors. Empty uses auto (
+              {effectiveActorRequests} at current Max leads). Use 4 for
+              controlled spend tests.
             </p>
           </div>
         </div>
       ) : null}
 
-      {showSearchFilters &&
-      (operation === "discover_by_category" ||
-        operation === "discover_by_custom_keywords") ? (
-        <div className="grid grid-cols-1 gap-2 rounded-md border border-border/60 bg-muted/20 p-2 sm:grid-cols-2">
-          <div>
-            <Label className="text-[11px]">Lead limit mode</Label>
-            <Select
-              value={String(values.leadLimitMode || "total")}
-              onValueChange={(v) => patch({ leadLimitMode: v })}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="total">
-                  Total across selected categories
-                </SelectItem>
-                <SelectItem value="per_category">
-                  Per selected category
-                </SelectItem>
-              </SelectContent>
-            </Select>
+      {showDiscoveryAdvanced ? (
+        <div className="rounded-md border border-border/60 bg-muted/15 p-2 text-[10px] text-muted-foreground">
+          <div className="text-[11px] font-medium text-foreground">
+            Effective search configuration (saved)
           </div>
-          <div className="flex flex-col justify-center text-[10px] text-muted-foreground">
-            {(() => {
-              const max = Math.min(
-                Math.max(Number(values.maxResults) || 25, 1),
-                100
-              );
-              const cats = Array.isArray(values.categoryIds)
-                ? values.categoryIds.length
-                : 0;
-              const mode = String(values.leadLimitMode || "total");
-              if (operation !== "discover_by_category" || cats < 1) {
-                return (
-                  <span>
-                    Potential final output: up to {max} unique lead
-                    {max === 1 ? "" : "s"}.
-                  </span>
-                );
-              }
-              if (mode === "per_category") {
-                const potential = max * cats;
-                return (
-                  <span>
-                    Potential before global dedupe: up to {potential} (
-                    {max} × {cats} categories). May increase provider requests
-                    and credit use.
-                  </span>
-                );
-              }
-              const per = Math.floor(max / cats);
-              return (
-                <span>
-                  Balanced total: up to {max} unique leads (~{per || "<1"}{" "}
-                  initial target per category across {cats}).
-                </span>
-              );
-            })()}
-          </div>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            <li>
+              Original keywords: {keywordPreviewCount}
+              {additionalKeywordCount
+                ? ` · Additional: ${additionalKeywordCount}`
+                : ""}
+              {excludeKeywordCount
+                ? ` · Exclusions: ${excludeKeywordCount}`
+                : " · Exclusions: 0"}
+            </li>
+            <li>
+              Strategy:{" "}
+              {isDirectSearch
+                ? "Direct Keyword Search"
+                : searchStrategy === "buyer_priority"
+                  ? "Buyer Priority"
+                  : "Existing Search"}{" "}
+              · Qualification:{" "}
+              {qualificationMode === "all"
+                ? "All Retrieved Posts"
+                : qualificationMode === "qualified"
+                  ? "Qualified Buyers Only"
+                  : "Broader Candidates"}
+            </li>
+            <li>
+              Intent expansion:{" "}
+              {isDirectSearch
+                ? "OFF (Direct)"
+                : values.intentExpansion
+                  ? "ON"
+                  : "OFF"}{" "}
+              · Geo:{" "}
+              {isDirectSearch
+                ? "Global (Direct)"
+                : String(values.geoMode || "global")}
+            </li>
+            <li>
+              Window: {String(values.publicationPeriod || "past-24h")} · Max
+              leads: {maxLeadsValue} · Effective Max Actor Requests:{" "}
+              {effectiveActorRequests}
+              {values.maxActorRequests == null ? " (auto)" : ""}
+            </li>
+            {(values.targetGenuineLeads != null &&
+              Number(values.targetGenuineLeads) > 0) ||
+            values.enableExtendedPublicationWindow === true ? (
+              <li>
+                {values.targetGenuineLeads != null &&
+                Number(values.targetGenuineLeads) > 0
+                  ? `Target genuine: ${values.targetGenuineLeads}${
+                      genuineTargetsDisabled
+                        ? " (inactive in Direct / All Retrieved Posts)"
+                        : ""
+                    }`
+                  : null}
+                {values.enableExtendedPublicationWindow === true
+                  ? `${
+                      values.targetGenuineLeads != null &&
+                      Number(values.targetGenuineLeads) > 0
+                        ? " · "
+                        : ""
+                    }Extended window ON`
+                  : null}
+              </li>
+            ) : null}
+          </ul>
+          <p className="mt-1">
+            Executed configuration is recorded on the run after Execute (may
+            differ if Advanced settings change mid-edit).
+          </p>
         </div>
       ) : null}
 
-      {showSearchFilters &&
-      (operation === "discover_by_category" ||
-        operation === "discover_by_custom_keywords") ? (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <div>
-            <Label className="text-[11px]">Qualification mode</Label>
-            <Select
-              value={String(
-                values.qualificationMode ||
-                  (String(values.sortBy || "recent") === "relevant"
-                    ? "qualified"
-                    : "candidates")
-              )}
-              onValueChange={(v) => patch({ qualificationMode: v })}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="qualified">
-                  Qualified buyers only
-                </SelectItem>
-                <SelectItem value="candidates">
-                  Broader candidates
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              Qualified mode excludes agency promos and keeps genuine buyer
-              requirements. Broader mode keeps candidates with
-              qualifiedLead=false. Executed mode is recorded in run diagnostics.
-            </p>
-          </div>
-          <div>
-            <Label className="text-[11px]">Search strategy</Label>
-            <Select
-              value={String(values.searchStrategy || "existing")}
-              onValueChange={(v) => patch({ searchStrategy: v })}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="existing">Existing search</SelectItem>
-                <SelectItem value="buyer_priority">Buyer priority</SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              Buyer Priority prepends additive procurement-oriented queries. It
-              does not replace the 140 master phrases. Defaults to Existing for
-              saved workflows.
-            </p>
-          </div>
-          <div>
-            <Label className="text-[11px]">Lead dedupe policy</Label>
-            <Select
-              value={String(values.dedupePolicy || "post")}
-              onValueChange={(v) => patch({ dedupePolicy: v })}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="post">One lead per post</SelectItem>
-                <SelectItem value="company">
-                  One active lead per company
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              Company policy reuses Unique ID / Sr. No. for the same verified
-              company and flags genuinely new requirements for review.
-            </p>
-          </div>
-          <div>
-            <Label className="text-[11px]">Geographic search mode</Label>
-            <Select
-              value={String(values.geoMode || "global")}
-              onValueChange={(v) => patch({ geoMode: v })}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="global">Global</SelectItem>
-                <SelectItem value="india_first_global">
-                  India first + global
-                </SelectItem>
-                <SelectItem value="priority_countries_global">
-                  Priority countries + global
-                </SelectItem>
-                <SelectItem value="selected_countries_only">
-                  Selected countries only (query suffixes)
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              Uses location-oriented search queries. The post-search Actor has no
-              documented country filter. Existing workflows default to Global.
-            </p>
-          </div>
-          <div>
-            <Label className="text-[11px]">Excluded business markets</Label>
-            <Input
-              value={
-                Array.isArray(values.excludedBusinessMarkets)
-                  ? values.excludedBusinessMarkets.join(", ")
-                  : String(values.excludedBusinessMarkets || "")
-              }
-              onChange={(e) =>
-                patch({
-                  excludedBusinessMarkets: e.target.value
-                    .split(/[\n,|]+/)
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                })
-              }
-              placeholder="e.g. PK, Pakistan"
-            />
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              Excludes only when business/project market evidence is reliable.
-              Author location alone never auto-excludes. Not hardcoded.
-            </p>
-          </div>
-          <div>
-            <Label className="text-[11px]">Target genuine leads (optional)</Label>
-            <Input
-              type="number"
-              min={0}
-              max={500}
-              value={
-                values.targetGenuineLeads != null
-                  ? String(values.targetGenuineLeads)
-                  : ""
-              }
-              onChange={(e) => {
-                const raw = e.target.value.trim();
-                patch({
-                  targetGenuineLeads: raw === "" ? null : Number(raw),
-                });
-              }}
-              placeholder="e.g. 10 across workflow"
-            />
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              Desired outcome within Max Leads / provider budgets — not a
-              guaranteed minimum. Reported in diagnostics.
-            </p>
-          </div>
+      {showDiscoveryAdvanced ? (
+        <div className="rounded-md border border-border/60">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between px-2 py-1.5 text-left text-[11px] font-medium"
+            onClick={() => setAdvancedOpen((v) => !v)}
+          >
+            <span>Advanced settings</span>
+            <span className="text-muted-foreground">
+              {advancedOpen ? "Hide" : "Show"}
+            </span>
+          </button>
+          {advancedOpen ? (
+            <div className="space-y-3 border-t border-border/60 p-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <Label className="text-[11px]">Search strategy</Label>
+                  <Select
+                    value={searchStrategy}
+                    onValueChange={(v) => {
+                      const next: WorkflowNodeData = { searchStrategy: v };
+                      if (v === "direct") {
+                        next.intentExpansion = false;
+                        next.geoMode = "global";
+                      }
+                      patch(next);
+                    }}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="direct">
+                        Direct Keyword Search
+                      </SelectItem>
+                      <SelectItem value="existing">Existing search</SelectItem>
+                      <SelectItem value="buyer_priority">
+                        Buyer priority
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="mt-1 text-[10px] text-muted-foreground">
+                    Direct searches only master + additional keywords — no
+                    intent rewrite, buyer variants, or geo suffixes. Switch to
+                    Existing or Buyer Priority for advanced expansion.
+                  </p>
+                </div>
+                <div>
+                  <Label className="text-[11px]">Qualification mode</Label>
+                  <Select
+                    value={qualificationMode}
+                    onValueChange={(v) => patch({ qualificationMode: v })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All retrieved posts</SelectItem>
+                      <SelectItem value="candidates">
+                        Broader candidates
+                      </SelectItem>
+                      <SelectItem value="qualified">
+                        Qualified buyers only
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="mt-1 text-[10px] text-muted-foreground">
+                    All Retrieved Posts keeps posts without mandatory relevance
+                    rejection (classification stays as metadata). Broader still
+                    drops seller/recruitment/informational. Qualified is the
+                    strict buyer filter.
+                  </p>
+                </div>
+              </div>
+
+              {showIntent ? (
+                <div className="space-y-2">
+                  <label
+                    className={`flex items-center gap-2 text-xs ${
+                      isDirectSearch ? "opacity-60" : ""
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={isDirectSearch}
+                      checked={
+                        isDirectSearch ? false : values.intentExpansion === true
+                      }
+                      onChange={(e) =>
+                        patch({
+                          intentExpansion: e.target.checked,
+                          intentIds: e.target.checked
+                            ? selectedIntents.length
+                              ? selectedIntents
+                              : (catalog?.intentVariations || []).map(
+                                  (i) => i.id
+                                )
+                            : [],
+                        })
+                      }
+                    />
+                    Enable search intent expansion (15 variations)
+                    {isDirectSearch ? " — switch off Direct to use" : ""}
+                  </label>
+                  {!isDirectSearch && values.intentExpansion ? (
+                    <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                      {(catalog?.intentVariations || []).map((intent) => (
+                        <label
+                          key={intent.id}
+                          className="flex items-center gap-2 text-[11px]"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedIntents.includes(intent.id)}
+                            onChange={() => toggleIntent(intent.id)}
+                          />
+                          {intent.label}
+                        </label>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <Label className="text-[11px]">Geographic search mode</Label>
+                  <Select
+                    value={
+                      isDirectSearch
+                        ? "global"
+                        : String(values.geoMode || "global")
+                    }
+                    disabled={isDirectSearch}
+                    onValueChange={(v) => patch({ geoMode: v })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="global">Global</SelectItem>
+                      <SelectItem value="india_first_global">
+                        India first + global
+                      </SelectItem>
+                      <SelectItem value="priority_countries_global">
+                        Priority countries + global
+                      </SelectItem>
+                      <SelectItem value="selected_countries_only">
+                        Selected countries only (query suffixes)
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="mt-1 text-[10px] text-muted-foreground">
+                    {isDirectSearch
+                      ? "Direct Keyword Search keeps Global and does not append location terms."
+                      : "Optional location-oriented query suffixes. Actor has no documented country filter."}
+                  </p>
+                </div>
+                {!isDirectSearch &&
+                (String(values.geoMode || "global") ===
+                  "priority_countries_global" ||
+                  String(values.geoMode || "global") ===
+                    "selected_countries_only") ? (
+                  <div>
+                    <Label className="text-[11px]">Priority countries</Label>
+                    <Input
+                      value={
+                        Array.isArray(values.priorityCountries)
+                          ? values.priorityCountries.join(", ")
+                          : String(values.priorityCountries || "IN")
+                      }
+                      onChange={(e) =>
+                        patch({
+                          priorityCountries: e.target.value
+                            .split(/[\n,|]+/)
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      placeholder="e.g. IN, US"
+                    />
+                  </div>
+                ) : null}
+                <div>
+                  <Label className="text-[11px]">
+                    Excluded business markets
+                  </Label>
+                  <Input
+                    value={
+                      Array.isArray(values.excludedBusinessMarkets)
+                        ? values.excludedBusinessMarkets.join(", ")
+                        : String(values.excludedBusinessMarkets || "")
+                    }
+                    onChange={(e) =>
+                      patch({
+                        excludedBusinessMarkets: e.target.value
+                          .split(/[\n,|]+/)
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    placeholder="e.g. PK, Pakistan"
+                  />
+                  <p className="mt-1 text-[10px] text-muted-foreground">
+                    Author nationality alone never auto-excludes. Empty = none.
+                  </p>
+                </div>
+                {operation === "discover_by_category" &&
+                selectedCategories.length > 1 ? (
+                  <div>
+                    <Label className="text-[11px]">Lead limit mode</Label>
+                    <Select
+                      value={String(values.leadLimitMode || "total")}
+                      onValueChange={(v) => patch({ leadLimitMode: v })}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="total">
+                          Total across selected categories
+                        </SelectItem>
+                        <SelectItem value="per_category">
+                          Per selected category
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+                <div>
+                  <Label className="text-[11px]">Lead dedupe policy</Label>
+                  <Select
+                    value={String(values.dedupePolicy || "post")}
+                    onValueChange={(v) => patch({ dedupePolicy: v })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="post">One lead per post</SelectItem>
+                      <SelectItem value="company">
+                        One active lead per company
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label className="text-[11px]">
+                    Target genuine leads (optional)
+                  </Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={500}
+                    disabled={genuineTargetsDisabled}
+                    value={
+                      values.targetGenuineLeads != null
+                        ? String(values.targetGenuineLeads)
+                        : ""
+                    }
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      patch({
+                        targetGenuineLeads: raw === "" ? null : Number(raw),
+                      });
+                    }}
+                    placeholder="e.g. 10"
+                  />
+                  <p className="mt-1 text-[10px] text-muted-foreground">
+                    {genuineTargetsDisabled
+                      ? "Disabled for Direct Keyword Search and All Retrieved Posts — does not stop keyword coverage."
+                      : "Optional early stop for qualified discovery only. Not a guaranteed minimum."}
+                  </p>
+                </div>
+                <div>
+                  <label className="flex items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={
+                        values.enableExtendedPublicationWindow === true
+                      }
+                      onChange={(e) =>
+                        patch({
+                          enableExtendedPublicationWindow: e.target.checked,
+                        })
+                      }
+                    />
+                    Extended publication window
+                  </label>
+                  {values.enableExtendedPublicationWindow === true ? (
+                    <Select
+                      value={String(
+                        values.extendedPublicationPeriod || "past-week"
+                      )}
+                      onValueChange={(v) =>
+                        patch({ extendedPublicationPeriod: v })
+                      }
+                    >
+                      <SelectTrigger className="mt-1">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="past-week">Past week</SelectItem>
+                        <SelectItem value="past-month">Past month</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
