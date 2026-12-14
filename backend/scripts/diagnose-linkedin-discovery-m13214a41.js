@@ -109,8 +109,9 @@ const resolveDeployedCommit = () => {
     process.env.GIT_DIR && path.dirname(process.env.GIT_DIR),
     path.resolve(__dirname, "../.."), // …/source when script lives in source/backend/scripts
     path.resolve(__dirname, "../../.."),
-    "/var/www/opsai.socialchamps.com/source",
+    "/var/www/opsai.socialchamps.com/gitsource/ops-ai",
     "/var/www/opsai.socialchamps.com/gitsource",
+    "/var/www/opsai.socialchamps.com/source",
     process.cwd(),
     path.resolve(process.cwd(), ".."),
     path.resolve(process.cwd(), "../.."),

@@ -1,0 +1,352 @@
+{
+  "milestone": "M13.2.14A.5",
+  "mode": "DRY_RUN",
+  "timestamp": "2026-12-14T10:49:06.371Z",
+  "configPath": "D:\\OPS Ai\\keyword-chat-forge-Nextjs\\backend\\scripts\\fixtures\\m13214a42-provider-benchmark.json",
+  "historicalBaseline": {
+    "apifyRunId": "UsBSj2hRcV6jwQrN5",
+    "datasetId": "L3AyaNdtxPyLVf7Wx",
+    "search": "\"Agency on board\" OR \"Marketing partner required\"",
+    "datasetSampleCount": 10,
+    "unrelatedConfirmed": 5,
+    "usageTotalUsd": 0.01005,
+    "useAs": "Grouped-query noise baseline for Agency on board — not a billed re-run"
+  },
+  "schemasVerifiedOffline": {
+    "scrapeforge": {
+      "actorId": "kTfhD8wSCMRXlhNmE",
+      "build": "1.0.33",
+      "searchField": "search (string, boolean supported)",
+      "postedLimit": "24h|week|month",
+      "sortBy": "date|relevance",
+      "maxPosts": "caps posts/reactions/comments/profiles by mode — also used for profile-detail",
+      "pricing": {
+        "model": "PAY_PER_EVENT",
+        "actorStartPerGbUsd": 0.00005,
+        "postUsd": 0.001
+      },
+      "chargeCap": "Apify run query maxTotalChargeUsd + maxItems"
+    },
+    "cornersight": {
+      "actorId": "m1B2MnSgdKrjNCbeq",
+      "build": "0.1.18",
+      "keywordsField": "keywords[] — one search per keyword; AND/OR/quotes",
+      "datePosted": "PAST_24_HOURS|PAST_WEEK|PAST_MONTH",
+      "sort": "RELEVANCE|DATE_POSTED",
+      "maxPosts": "per keyword (1–2000)",
+      "pricing": {
+        "model": "PAY_PER_EVENT",
+        "actorStartPerGbUsd": 0,
+        "postUsd": 0.0007
+      },
+      "chargeCap": "Apify maxTotalChargeUsd (docs: actor stops cleanly at budget)"
+    }
+  },
+  "plan": {
+    "ok": true,
+    "jobs": [
+      {
+        "label": "scrapeforge_individual_1",
+        "provider": "scrapeforge",
+        "kind": "individual",
+        "phrase": "Looking for a digital marketing agency",
+        "actorId": "kTfhD8wSCMRXlhNmE",
+        "input": {
+          "mode": "post-search",
+          "search": "\"Looking for a digital marketing agency\"",
+          "postedLimit": "24h",
+          "sortBy": "date",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "estimatedUsd": 0.01505
+      },
+      {
+        "label": "scrapeforge_individual_2",
+        "provider": "scrapeforge",
+        "kind": "individual",
+        "phrase": "Digital marketing agency required",
+        "actorId": "kTfhD8wSCMRXlhNmE",
+        "input": {
+          "mode": "post-search",
+          "search": "\"Digital marketing agency required\"",
+          "postedLimit": "24h",
+          "sortBy": "date",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "estimatedUsd": 0.01505
+      },
+      {
+        "label": "scrapeforge_individual_3",
+        "provider": "scrapeforge",
+        "kind": "individual",
+        "phrase": "Agency on board",
+        "actorId": "kTfhD8wSCMRXlhNmE",
+        "input": {
+          "mode": "post-search",
+          "search": "\"Agency on board\"",
+          "postedLimit": "24h",
+          "sortBy": "date",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "estimatedUsd": 0.01505
+      },
+      {
+        "label": "cornersight_individual_4",
+        "provider": "cornersight",
+        "kind": "individual",
+        "phrase": "Looking for a digital marketing agency",
+        "actorId": "m1B2MnSgdKrjNCbeq",
+        "input": {
+          "keywords": [
+            "\"Looking for a digital marketing agency\""
+          ],
+          "datePosted": "PAST_24_HOURS",
+          "sort": "DATE_POSTED",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "estimatedUsd": 0.0105
+      },
+      {
+        "label": "cornersight_individual_5",
+        "provider": "cornersight",
+        "kind": "individual",
+        "phrase": "Digital marketing agency required",
+        "actorId": "m1B2MnSgdKrjNCbeq",
+        "input": {
+          "keywords": [
+            "\"Digital marketing agency required\""
+          ],
+          "datePosted": "PAST_24_HOURS",
+          "sort": "DATE_POSTED",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "estimatedUsd": 0.0105
+      },
+      {
+        "label": "cornersight_individual_6",
+        "provider": "cornersight",
+        "kind": "individual",
+        "phrase": "Agency on board",
+        "actorId": "m1B2MnSgdKrjNCbeq",
+        "input": {
+          "keywords": [
+            "\"Agency on board\""
+          ],
+          "datePosted": "PAST_24_HOURS",
+          "sort": "DATE_POSTED",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "estimatedUsd": 0.0105
+      },
+      {
+        "label": "scrapeforge_grouped_or",
+        "provider": "scrapeforge",
+        "kind": "grouped",
+        "phrase": "\"Looking for a digital marketing agency\" OR \"Digital marketing agency required\" OR \"Agency on board\"",
+        "actorId": "kTfhD8wSCMRXlhNmE",
+        "input": {
+          "mode": "post-search",
+          "search": "\"Looking for a digital marketing agency\" OR \"Digital marketing agency required\" OR \"Agency on board\"",
+          "postedLimit": "24h",
+          "sortBy": "date",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "estimatedUsd": 0.01505
+      },
+      {
+        "label": "cornersight_grouped_or",
+        "provider": "cornersight",
+        "kind": "grouped",
+        "phrase": "\"Looking for a digital marketing agency\" OR \"Digital marketing agency required\" OR \"Agency on board\"",
+        "actorId": "m1B2MnSgdKrjNCbeq",
+        "input": {
+          "keywords": [
+            "\"Looking for a digital marketing agency\" OR \"Digital marketing agency required\" OR \"Agency on board\""
+          ],
+          "datePosted": "PAST_24_HOURS",
+          "sort": "DATE_POSTED",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "estimatedUsd": 0.0105,
+        "note": "Single keywords[] element with OR — schema is one search per keyword; avoids 3×maxPosts charge multiplier"
+      }
+    ],
+    "estimatedTotal": 0.10219999999999999,
+    "maxSpendUsd": 3,
+    "maxStarts": 8,
+    "maxPosts": 15,
+    "chargeEnforcement": {
+      "platformMaxTotalChargeUsd": true,
+      "platformMaxItems": true,
+      "inputMaxPosts": true,
+      "note": "Each live start sets query maxTotalChargeUsd + maxItems. Input maxPosts alone is not a spend guarantee.",
+      "status": "ENFORCEABLE"
+    }
+  },
+  "referenceRecall": {
+    "status": "NOT_VERIFIED",
+    "reason": "No REFERENCE_POST_URLS"
+  },
+  "results": [],
+  "totals": null,
+  "decisionCriteria": {
+    "retain_scrapeforge_Outcome_B": "If individual quoted phrases return high phrase fidelity and low unrelated rate; then fix OpsAi query grouping only",
+    "replace_actor_Outcome_C": "If scrapeforge individual phrases still return EMA/Pompano-class noise at similar rates while cornersight shows materially higher phrase fidelity and genuine recall at equal or lower cost",
+    "insufficient_Outcome_NV": "If either Actor fails schema/pricing verification or spend would exceed $3 before comparable samples"
+  },
+  "blockers": [],
+  "dryRunSummary": {
+    "actorStartsPlanned": 8,
+    "maxStarts": 8,
+    "estimatedTotalUsd": 0.1022,
+    "maxSpendUsd": 3,
+    "chargeEnforcement": {
+      "platformMaxTotalChargeUsd": true,
+      "platformMaxItems": true,
+      "inputMaxPosts": true,
+      "note": "Each live start sets query maxTotalChargeUsd + maxItems. Input maxPosts alone is not a spend guarantee.",
+      "status": "ENFORCEABLE"
+    },
+    "jobs": [
+      {
+        "label": "scrapeforge_individual_1",
+        "provider": "scrapeforge",
+        "kind": "individual",
+        "input": {
+          "mode": "post-search",
+          "search": "\"Looking for a digital marketing agency\"",
+          "postedLimit": "24h",
+          "sortBy": "date",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "maxTotalChargeUsd": 0.01731,
+        "estimatedUsd": 0.01505
+      },
+      {
+        "label": "scrapeforge_individual_2",
+        "provider": "scrapeforge",
+        "kind": "individual",
+        "input": {
+          "mode": "post-search",
+          "search": "\"Digital marketing agency required\"",
+          "postedLimit": "24h",
+          "sortBy": "date",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "maxTotalChargeUsd": 0.01731,
+        "estimatedUsd": 0.01505
+      },
+      {
+        "label": "scrapeforge_individual_3",
+        "provider": "scrapeforge",
+        "kind": "individual",
+        "input": {
+          "mode": "post-search",
+          "search": "\"Agency on board\"",
+          "postedLimit": "24h",
+          "sortBy": "date",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "maxTotalChargeUsd": 0.01731,
+        "estimatedUsd": 0.01505
+      },
+      {
+        "label": "cornersight_individual_4",
+        "provider": "cornersight",
+        "kind": "individual",
+        "input": {
+          "keywords": [
+            "\"Looking for a digital marketing agency\""
+          ],
+          "datePosted": "PAST_24_HOURS",
+          "sort": "DATE_POSTED",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "maxTotalChargeUsd": 0.01208,
+        "estimatedUsd": 0.0105
+      },
+      {
+        "label": "cornersight_individual_5",
+        "provider": "cornersight",
+        "kind": "individual",
+        "input": {
+          "keywords": [
+            "\"Digital marketing agency required\""
+          ],
+          "datePosted": "PAST_24_HOURS",
+          "sort": "DATE_POSTED",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "maxTotalChargeUsd": 0.01208,
+        "estimatedUsd": 0.0105
+      },
+      {
+        "label": "cornersight_individual_6",
+        "provider": "cornersight",
+        "kind": "individual",
+        "input": {
+          "keywords": [
+            "\"Agency on board\""
+          ],
+          "datePosted": "PAST_24_HOURS",
+          "sort": "DATE_POSTED",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "maxTotalChargeUsd": 0.01208,
+        "estimatedUsd": 0.0105
+      },
+      {
+        "label": "scrapeforge_grouped_or",
+        "provider": "scrapeforge",
+        "kind": "grouped",
+        "input": {
+          "mode": "post-search",
+          "search": "\"Looking for a digital marketing agency\" OR \"Digital marketing agency required\" OR \"Agency on board\"",
+          "postedLimit": "24h",
+          "sortBy": "date",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "maxTotalChargeUsd": 0.01731,
+        "estimatedUsd": 0.01505
+      },
+      {
+        "label": "cornersight_grouped_or",
+        "provider": "cornersight",
+        "kind": "grouped",
+        "input": {
+          "keywords": [
+            "\"Looking for a digital marketing agency\" OR \"Digital marketing agency required\" OR \"Agency on board\""
+          ],
+          "datePosted": "PAST_24_HOURS",
+          "sort": "DATE_POSTED",
+          "maxPosts": 15
+        },
+        "maxItems": 15,
+        "maxTotalChargeUsd": 0.01208,
+        "estimatedUsd": 0.0105
+      }
+    ],
+    "liveCommand": [
+      "cd /var/www/opsai.socialchamps.com/source/backend",
+      "# after copying benchmark script + fixture",
+      "BENCHMARK_LIVE_APPROVED=1 CONFIRM_SPEND_USD=3 APIFY_TOKEN=… \\",
+      "  node scripts/benchmark-linkedin-providers-m13214a5.js --live"
+    ],
+    "note": "No Actors started in DRY_RUN."
+  }
+}

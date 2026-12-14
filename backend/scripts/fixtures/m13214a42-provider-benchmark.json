@@ -1,8 +1,9 @@
 {
-  "milestone": "M13.2.14A.4.2",
-  "status": "PREPARED_AWAITING_APPROVAL",
+  "milestone": "M13.2.14A.5",
+  "status": "RUNNER_READY_DRY_RUN_DEFAULT",
   "execute": false,
-  "note": "Do not start Actors until separately approved. No enrichment. No Sheets. No paid AI.",
+  "runner": "backend/scripts/benchmark-linkedin-providers-m13214a5.js",
+  "note": "Do not start Actors until BENCHMARK_LIVE_APPROVED=1 and CONFIRM_SPEND_USD=3. No enrichment. No Sheets. No paid AI.",
   "providers": [
     {
       "id": "scrapeforge",
@@ -10,33 +11,55 @@
       "actorId": "kTfhD8wSCMRXlhNmE",
       "build": "1.0.33",
       "mode": "post-search",
+      "inputFields": {
+        "search": "string (boolean supported)",
+        "postedLimit": "24h|week|month",
+        "sortBy": "date|relevance",
+        "maxPosts": "integer (also caps profiles in profile-detail)"
+      },
       "pricingDocumented": {
         "model": "PAY_PER_EVENT",
         "actorStartUsd": 0.00005,
         "datasetItemUsd": 0.001,
-        "source": "OpsAi constants + prior run UsBSj2hRcV6jwQrN5 usageTotalUsd 0.01005 for 10 posts"
+        "profileBasicUsd": 0.003,
+        "source": "Apify Actor API pricingInfos + run UsBSj2hRcV6jwQrN5",
+        "verifiedAt": "2026-12-14"
       },
       "enforceableProtections": [
-        "maxPosts <= 15",
-        "maxTotalChargeUsd per start",
-        "hard stop at USD 3.00 total stage-1",
-        "max 8 Actor starts across both providers"
+        "Apify run query maxTotalChargeUsd (required)",
+        "Apify run query maxItems",
+        "input maxPosts <= 15 (result cap, not sole spend guarantee)",
+        "runner hard stop USD 3.00 + max 8 starts"
       ]
     },
     {
       "id": "cornersight",
       "actor": "cornersight/linkedin-post-search",
+      "actorId": "m1B2MnSgdKrjNCbeq",
+      "build": "0.1.18",
+      "inputFields": {
+        "keywords": "string[] — one search per keyword; AND/OR/quotes",
+        "datePosted": "PAST_24_HOURS|PAST_WEEK|PAST_MONTH",
+        "sort": "RELEVANCE|DATE_POSTED",
+        "maxPosts": "per keyword, 1–2000"
+      },
       "pricingDocumented": {
+        "model": "PAY_PER_EVENT",
+        "postUsd": 0.0007,
         "approxPer1kUsd": 0.7,
-        "source": "public Apify Store docs — re-verify live before spend",
-        "status": "REVERIFY_BEFORE_APPROVAL"
+        "startFee": 0,
+        "source": "Apify Actor API pricingInfos FREE/BRONZE tier",
+        "verifiedAt": "2026-12-14",
+        "status": "VERIFIED_PUBLIC_API"
       },
       "enforceableProtections": [
-        "max items <= 15 per search",
-        "maxTotalChargeUsd per start if Actor supports",
-        "hard stop at USD 3.00 total stage-1"
+        "Apify run query maxTotalChargeUsd (docs: stops cleanly at budget)",
+        "Apify run query maxItems",
+        "input maxPosts <= 15",
+        "grouped search uses single keywords[] element to avoid per-keyword multiplier",
+        "runner hard stop USD 3.00 + max 8 starts"
       ],
-      "groupedQuery": "Use only if Actor schema officially documents multi-keyword / OR / keywords array grouping"
+      "groupedQuery": "Single keywords element containing quoted OR phrases (official boolean support)"
     }
   ],
   "deferred": {
