@@ -1,0 +1,121 @@
+{
+  "milestone": "M13.2.14A.4.2",
+  "status": "PREPARED_AWAITING_APPROVAL",
+  "execute": false,
+  "note": "Do not start Actors until separately approved. No enrichment. No Sheets. No paid AI.",
+  "providers": [
+    {
+      "id": "scrapeforge",
+      "actor": "scrapeforge/linkedin-all-in-one",
+      "actorId": "kTfhD8wSCMRXlhNmE",
+      "build": "1.0.33",
+      "mode": "post-search",
+      "pricingDocumented": {
+        "model": "PAY_PER_EVENT",
+        "actorStartUsd": 0.00005,
+        "datasetItemUsd": 0.001,
+        "source": "OpsAi constants + prior run UsBSj2hRcV6jwQrN5 usageTotalUsd 0.01005 for 10 posts"
+      },
+      "enforceableProtections": [
+        "maxPosts <= 15",
+        "maxTotalChargeUsd per start",
+        "hard stop at USD 3.00 total stage-1",
+        "max 8 Actor starts across both providers"
+      ]
+    },
+    {
+      "id": "cornersight",
+      "actor": "cornersight/linkedin-post-search",
+      "pricingDocumented": {
+        "approxPer1kUsd": 0.7,
+        "source": "public Apify Store docs — re-verify live before spend",
+        "status": "REVERIFY_BEFORE_APPROVAL"
+      },
+      "enforceableProtections": [
+        "max items <= 15 per search",
+        "maxTotalChargeUsd per start if Actor supports",
+        "hard stop at USD 3.00 total stage-1"
+      ],
+      "groupedQuery": "Use only if Actor schema officially documents multi-keyword / OR / keywords array grouping"
+    }
+  ],
+  "deferred": {
+    "harvestapi": "Stage 2 alternative only — not in stage-1 eight-start budget"
+  },
+  "keywords": [
+    "Looking for a digital marketing agency",
+    "Digital marketing agency required",
+    "Agency on board"
+  ],
+  "searches": {
+    "individual": [
+      { "label": "kw1", "provider": "both", "query": "Looking for a digital marketing agency" },
+      { "label": "kw2", "provider": "both", "query": "Digital marketing agency required" },
+      { "label": "kw3", "provider": "both", "query": "Agency on board" }
+    ],
+    "grouped": [
+      {
+        "label": "group_or",
+        "provider": "scrapeforge",
+        "query": "\"Looking for a digital marketing agency\" OR \"Digital marketing agency required\" OR \"Agency on board\"",
+        "note": "Mirrors OpsAi Direct batch OR construction"
+      },
+      {
+        "label": "group_cornersight",
+        "provider": "cornersight",
+        "query": "official schema only — keywords array or documented boolean; skip if unsupported",
+        "optional": true
+      }
+    ]
+  },
+  "limits": {
+    "publicationWindow": "past-24h / postedLimit=24h (or cornersight equivalent)",
+    "sort": "date / recent (equivalent where supported)",
+    "maxPostsPerSearch": 15,
+    "maxActorStartsTotal": 8,
+    "maxSpendUsd": 3.0,
+    "suggestedStartAllocation": {
+      "scrapeforge_individual": 3,
+      "cornersight_individual": 3,
+      "scrapeforge_grouped": 1,
+      "cornersight_grouped_or_reserve": 1
+    }
+  },
+  "exclusions": {
+    "dataEnrichment": false,
+    "googleSheets": false,
+    "paidAi": false,
+    "automaticProviderFallback": false,
+    "workflowMutation": false
+  },
+  "historicalBaseline": {
+    "apifyRunId": "UsBSj2hRcV6jwQrN5",
+    "datasetId": "L3AyaNdtxPyLVf7Wx",
+    "search": "\"Agency on board\" OR \"Marketing partner required\"",
+    "datasetSampleCount": 10,
+    "unrelatedConfirmed": 5,
+    "usageTotalUsd": 0.01005,
+    "useAs": "Grouped-query noise baseline for Agency on board — not a billed re-run"
+  },
+  "metrics": [
+    "total_retrieved",
+    "unique_posts",
+    "genuine_buyer_count",
+    "potential_buyer_count",
+    "recruitment_count",
+    "seller_promo_count",
+    "unrelated_count",
+    "phrase_fidelity_exact_master_match",
+    "empty_matched_phrase_rate",
+    "duplicate_rate",
+    "known_genuine_url_recall",
+    "duration_ms",
+    "actual_usage_usd",
+    "cost_per_genuine"
+  ],
+  "decisionCriteria": {
+    "retain_scrapeforge_Outcome_B": "If individual quoted phrases return high phrase fidelity and low unrelated rate; then fix OpsAi query grouping only",
+    "replace_actor_Outcome_C": "If scrapeforge individual phrases still return EMA/Pompano-class noise at similar rates while cornersight shows materially higher phrase fidelity and genuine recall at equal or lower cost",
+    "insufficient_Outcome_NV": "If either Actor fails schema/pricing verification or spend would exceed $3 before comparable samples"
+  }
+}

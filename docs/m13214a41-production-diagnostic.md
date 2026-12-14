@@ -1,4 +1,4 @@
-# M13.2.14A.4.1 — Production read-only diagnostic
+# M13.2.14A.4.1 / A.4.2 — Production read-only diagnostic
 
 Investigation aid only. **No Actor starts. No Sheet writes. No workflow execution.**
 
@@ -6,53 +6,59 @@ Investigation aid only. **No Actor starts. No Sheet writes. No workflow executio
 
 `backend/scripts/diagnose-linkedin-discovery-m13214a41.js`
 
-Offline classifier/exclusion replay (local, no Apify):
+Offline classifier/exclusion replay:
 
 `backend/scripts/offline-replay-qualification-exclusions-m13214a41.js`
 
+Benchmark prep (not executed):
+
+`backend/scripts/fixtures/m13214a42-provider-benchmark.json`
+
+## Confirmed provider noise (A4.2)
+
+| Field | Value |
+|---|---|
+| Apify run | `UsBSj2hRcV6jwQrN5` |
+| Dataset | `L3AyaNdtxPyLVf7Wx` |
+| Build | `1.0.33` |
+| INPUT.search | `"Agency on board" OR "Marketing partner required"` |
+| postedLimit / sortBy / maxPosts | `24h` / `date` / `34` |
+| Sample | 10 items; **5 unrelated** (EMA×2, Pompano×2, FSA×1) |
+| usageTotalUsd | `0.01005` |
+
+Irrelevant rows originated in the **provider dataset**, not OpsAi normalization. Exact OR vs loose-phrase cause still needs the controlled benchmark.
+
 ## VPS commands
 
-Replace `<opsai-host>` with the live deploy root (see `deploy.sh`: `gitsource` + `source`).
-
 ```bash
-# Deployed commit
-cd /var/www/<opsai-host>/gitsource && git rev-parse HEAD && git log -1 --oneline
-cd /var/www/<opsai-host>/source/backend
+cd /var/www/opsai.socialchamps.com/source/backend
 
-# 1) Find Dec 14 runs near Sheet14 / Sheet15
+# Git commit (script also resolves …/source and …/gitsource)
+git -C /var/www/opsai.socialchamps.com/source rev-parse HEAD
+
+# Find OpsAi runs (two-phase SQL — avoids sort-memory on JSON)
 LINKEDIN_DISCOVERY_DIAG=1 FIND_RUNS=1 node scripts/diagnose-linkedin-discovery-m13214a41.js
 
-# 2) Inspect chosen OpsAi run (discovery config + item noise sample)
 LINKEDIN_DISCOVERY_DIAG=1 WORKFLOW_RUN_ID=<uuid> node scripts/diagnose-linkedin-discovery-m13214a41.js
 
-# 3) List scrapeforge Actor runs in export window (GET only)
+# Paginated Actor list (broader Sheet14/15 window); separates discovery vs enrichment
 LINKEDIN_DISCOVERY_DIAG=1 LIST_ACTOR_RUNS=1 \
-  WINDOW_START=2026-12-14T05:00:00.000Z \
-  WINDOW_END=2026-12-14T07:00:00.000Z \
+  WINDOW_START=2026-12-14T03:00:00.000Z \
+  WINDOW_END=2026-12-14T09:00:00.000Z \
+  MODE_FILTER=all \
+  MAX_LIST_PAGES=8 \
   node scripts/diagnose-linkedin-discovery-m13214a41.js
 
-# 4) One Actor run INPUT + dataset preview
-LINKEDIN_DISCOVERY_DIAG=1 APIFY_RUN_ID=<id> node scripts/diagnose-linkedin-discovery-m13214a41.js
+# Known historical + confirmed discovery runs (GET only)
+LINKEDIN_DISCOVERY_DIAG=1 INSPECT_KNOWN_RUNS=1 node scripts/diagnose-linkedin-discovery-m13214a41.js
 
-# 5) Scan window datasets for EMA / ESA / FSA / Pompano
-LINKEDIN_DISCOVERY_DIAG=1 SCAN_NOISE=1 \
-  WINDOW_START=2026-12-14T05:00:00.000Z \
-  WINDOW_END=2026-12-14T07:00:00.000Z \
-  node scripts/diagnose-linkedin-discovery-m13214a41.js
+LINKEDIN_DISCOVERY_DIAG=1 APIFY_RUN_ID=UsBSj2hRcV6jwQrN5 node scripts/diagnose-linkedin-discovery-m13214a41.js
 ```
 
-Sheet anchors:
+Historical IDs `kwXynrBvpu8JA8ocX`, `FqyiU9Sb26gElfvU6`, `yeRbSYE2upZ1LDUwR` are inspected as **historical_only** — not auto-attributed to Sheet14/15.
 
-- Sheet14 ≈ `2026-12-14T05:41:30.730Z` (≈65 rows)
-- Sheet15 ≈ `2026-12-14T06:22:16.760Z` (≈52 rows)
-- Failed enrichment run `8445e85a-94ba-4e08-9b93-caee5833183c` is **not** assumed to own both exports
+## A4.2 diagnostic fixes
 
-## Evidence required before provider decision
-
-1. OpsAi `workflow_run` id(s) with discovery counts ≈65 / ≈52 near those timestamps  
-2. `executedConfig.selectedQueries` + planned `actorSearches`  
-3. Apify `INPUT.search` / `postedLimit` / `sortBy` / `maxPosts` / build for each scrapeforge run in-window  
-4. Dataset rows for EMA/ESA/FSA/Pompano tied to that `INPUT.search`  
-5. Persisted `qualifiedLead` + `_relevance.classification` on disputed Sheet rows (verbatim content)
-
-Until (3)+(4) exist, provider phrase defect remains **hypothesis**, not **PASS**.
+1. **FIND_RUNS SQL** — select run IDs first; step metadata without `output_json`; `JSON_LENGTH` only by step PK for discovery nodes; `ORDER BY started_at` (no `COALESCE` sort).
+2. **Git** — resolve `.git` under `OPSAI_SOURCE_ROOT`, `source/`, `gitsource/`, or script-relative paths; graceful `NOT_VERIFIED`.
+3. **Actor list** — bounded pagination (`PAGE_LIMIT` × `MAX_LIST_PAGES`); split `post-search` vs `profile-detail`; enrichment spend summary.
