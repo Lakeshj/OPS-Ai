@@ -3,6 +3,8 @@
  * so a run can be debugged from the UI without re-running it.
  */
 
+const { sliceUtf16Safe } = require("./mysqlJsonSafe");
+
 const SENSITIVE_HEADER = /(authorization|api[-_]?key|token|secret|password|cookie)/i;
 
 const MAX_STRING = 8000;
@@ -29,7 +31,7 @@ const compactValue = (value, depth = 0) => {
 
   if (typeof value === "string") {
     return value.length > MAX_STRING
-      ? `${value.slice(0, MAX_STRING)}\n…truncated (${value.length} chars total)`
+      ? `${sliceUtf16Safe(value, MAX_STRING)}\n…truncated (${value.length} chars total)`
       : value;
   }
 

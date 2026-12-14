@@ -7,6 +7,7 @@ const crypto = require("crypto");
 const { v4: uuidv4 } = require("uuid");
 const { pool } = require("../config/database");
 const { redactHeaders } = require("../utils/workflowDebug");
+const { stringifyMysqlJson } = require("../utils/mysqlJsonSafe");
 const { encryptSecret, decryptSecret } = require("./secretBox.service");
 const {
   serializeRunData,
@@ -354,7 +355,7 @@ const suspendRunAtWait = async ({
              finished_at = NULL
          WHERE id = ?`,
         [
-          JSON.stringify({
+          stringifyMysqlJson({
             waiting: true,
             resumeMode: mode,
             resumeAt: resumeDate ? resumeDate.toISOString() : null,
@@ -794,7 +795,7 @@ const markWaitResumed = async (waitId, stepId = null, output = null) => {
            output_json = ?,
            finished_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
-      [JSON.stringify(output ?? { waited: true }), stepId]
+      [stringifyMysqlJson(output ?? { waited: true }), stepId]
     );
   }
 };

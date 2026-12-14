@@ -165,12 +165,16 @@ const annotateRelevanceObservation = (rows) => {
   });
 };
 
+const { sliceUtf16Safe } = require("../../utils/mysqlJsonSafe");
+
 const normalizeContentKey = (row) =>
-  String(row?.content || row?.text || "")
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .slice(0, 2000);
+  sliceUtf16Safe(
+    String(row?.content || row?.text || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " "),
+    2000
+  );
 
 /**
  * Within a batch, flag later rows that share author + requirement fingerprint

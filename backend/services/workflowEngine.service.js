@@ -3,6 +3,11 @@ const { pool } = require("../config/database");
 const { executeNode, deriveItems, getItemPayload, isEmptyWorkflowInput } = require("./workflowNodes.service");
 const { compactValue } = require("../utils/workflowDebug");
 const { presentNodeFailure } = require("../utils/nodeFailure");
+const {
+  stringifyMysqlJson,
+  sanitizeMysqlJsonString,
+  findMysqlJsonUnsafePaths,
+} = require("../utils/mysqlJsonSafe");
 
 const failPayload = (failure) => {
   const presented = presentNodeFailure(failure);
@@ -570,17 +575,53 @@ const finalizeNodeItems = (node, inputItems, result, extraOptions = {}) => {
   return items;
 };
 
+/**
+ * Bind value for a MySQL JSON column. Accepts objects or pre-stringified JSON.
+ * Lone UTF-16 surrogates are repaired before CAST — JS JSON.stringify alone is
+ * not MySQL-safe for provider text that splits emoji / unpaired surrogates.
+ */
+const toMysqlJsonColumn = (value) => {
+  if (value == null) return null;
+  if (typeof value === "string") {
+    try {
+      return stringifyMysqlJson(JSON.parse(value));
+    } catch {
+      return stringifyMysqlJson({
+        _nonJsonText: sanitizeMysqlJsonString(value),
+      });
+    }
+  }
+  return stringifyMysqlJson(value);
+};
+
 const updateStep = async (stepId, fields) => {
   const sets = [];
   const params = [];
   for (const [key, value] of Object.entries(fields)) {
     sets.push(`${key} = ?`);
-    params.push(value);
+    const next =
+      key === "output_json" || key === "input_json"
+        ? toMysqlJsonColumn(value)
+        : value;
+    params.push(next);
   }
   params.push(stepId);
   await pool.execute(
     `UPDATE workflow_run_steps SET ${sets.join(", ")} WHERE id = ?`,
     params
+  );
+};
+
+/** Persist failure must not leave steps stuck in Running while the run is failed. */
+const failRunningStepsForRun = async (runId, message) => {
+  const err = String(message || "Workflow failed").slice(0, 1900);
+  await pool.execute(
+    `UPDATE workflow_run_steps
+     SET status = 'failed',
+         error = COALESCE(NULLIF(error, ''), ?),
+         finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP)
+     WHERE run_id = ? AND status = 'running'`,
+    [err, runId]
   );
 };
 
@@ -947,7 +988,7 @@ const executeRun = async (runId, options = {}) => {
         await updateStep(stepId, {
           status: "failed",
           error: message,
-          output_json: JSON.stringify(errOutput),
+          output_json: errOutput,
           finished_at: new Date(),
         });
       }
@@ -984,7 +1025,7 @@ const executeRun = async (runId, options = {}) => {
     if (stepId) {
       await updateStep(stepId, {
         status: "succeeded",
-        output_json: JSON.stringify(output),
+        output_json: output,
         finished_at: new Date(),
       });
     }
@@ -1320,7 +1361,14 @@ const executeRun = async (runId, options = {}) => {
           `INSERT INTO workflow_run_steps
             (id, run_id, node_id, execution_index, node_type, status, input_json, started_at)
            VALUES (?, ?, ?, ?, ?, 'running', ?, CURRENT_TIMESTAMP)`,
-          [stepId, runId, node.id, executionIndex, nodeType, JSON.stringify(stepInput)]
+          [
+            stepId,
+            runId,
+            node.id,
+            executionIndex,
+            nodeType,
+            toMysqlJsonColumn(stepInput),
+          ]
         );
 
         context.inputItems = collectIncomingItems(graph, node.id, context);
@@ -1335,10 +1383,10 @@ const executeRun = async (runId, options = {}) => {
         context.reportNodeProgress = async (progress) => {
           try {
             await updateStep(stepId, {
-              input_json: JSON.stringify({
+              input_json: {
                 ...stepInput,
                 progress: progress || null,
-              }),
+              },
             });
           } catch {
             /* non-fatal */
@@ -1609,7 +1657,7 @@ const executeRun = async (runId, options = {}) => {
             await updateStep(stepId, {
               status: "succeeded",
               attempts,
-              output_json: JSON.stringify(output),
+              output_json: output,
               finished_at: new Date(),
             });
             scheduler.complete(node, null);
@@ -1689,18 +1737,69 @@ const executeRun = async (runId, options = {}) => {
           });
           applyLatestView(context);
 
-          await updateStep(stepId, {
-            status: "succeeded",
-            attempts,
-            input_json: JSON.stringify({
-              ...stepInput,
-              itemsIn: context.inputItems.length,
-              resolved: compactValue(result.resolved ?? null),
-              loopMeta: result.loopMeta || null,
-            }),
-            output_json: JSON.stringify(persistedOutput),
-            finished_at: new Date(),
-          });
+          try {
+            await updateStep(stepId, {
+              status: "succeeded",
+              attempts,
+              input_json: {
+                ...stepInput,
+                itemsIn: context.inputItems.length,
+                resolved: compactValue(result.resolved ?? null),
+                loopMeta: result.loopMeta || null,
+              },
+              output_json: persistedOutput,
+              finished_at: new Date(),
+            });
+          } catch (persistErr) {
+            const persistMessage =
+              persistErr instanceof Error
+                ? persistErr.message
+                : String(persistErr);
+            const unsafe = findMysqlJsonUnsafePaths(persistedOutput);
+            try {
+              await updateStep(stepId, {
+                status: "failed",
+                attempts,
+                input_json: {
+                  ...stepInput,
+                  itemsIn: context.inputItems.length,
+                },
+                output_json: {
+                  persistenceFailed: true,
+                  reason: persistMessage,
+                  unicodeDiagnostics: unsafe,
+                  itemCount: Array.isArray(persistedOutput?.items)
+                    ? persistedOutput.items.length
+                    : null,
+                  note:
+                    "Node work may have completed; output_json could not be stored. Do not re-bill solely for this persistence failure.",
+                },
+                error: `Output persistence failed: ${persistMessage}`.slice(
+                  0,
+                  1900
+                ),
+                finished_at: new Date(),
+              });
+            } catch {
+              await pool.execute(
+                `UPDATE workflow_run_steps
+                 SET status = 'failed',
+                     error = ?,
+                     finished_at = CURRENT_TIMESTAMP
+                 WHERE id = ?`,
+                [
+                  `Output persistence failed: ${persistMessage}`.slice(0, 1900),
+                  stepId,
+                ]
+              );
+            }
+            persistErr.failedNodeId = node.id;
+            persistErr.failedExecutionIndex = executionIndex;
+            persistErr.failedNodeType = nodeType;
+            persistErr.code =
+              persistErr.code || "WORKFLOW_STEP_OUTPUT_PERSIST_FAILED";
+            throw persistErr;
+          }
 
           if (result.terminal || nodeType === "result") {
             finalOutput = persistedOutput;
@@ -1718,10 +1817,10 @@ const executeRun = async (runId, options = {}) => {
         await updateStep(stepId, {
           status: "failed",
           attempts,
-          input_json: JSON.stringify({
+          input_json: {
             ...stepInput,
             resolved: compactValue(failure?.resolved ?? null),
-          }),
+          },
           error: message,
           finished_at: new Date(),
         });
@@ -1802,7 +1901,7 @@ const executeRun = async (runId, options = {}) => {
            waiting_reason = NULL,
            resume_at = NULL
        WHERE id = ? AND status = 'running'`,
-      [JSON.stringify(outputPayload), warning, runId]
+      [toMysqlJsonColumn(outputPayload), warning, runId]
     );
 
     const [finalRows] = await pool.execute(
@@ -1828,6 +1927,11 @@ const executeRun = async (runId, options = {}) => {
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    try {
+      await failRunningStepsForRun(runId, message);
+    } catch {
+      /* best-effort: avoid Leaving Running after run failure */
+    }
     try {
       await markRunFailedAndEnsureDispatch(runId, message, { err });
     } catch {
@@ -1946,11 +2050,11 @@ const executeEditorPartialRun = async (runId, opts = {}) => {
           result?.executionIndex ?? 0,
           nodeType,
           status,
-          output != null ? JSON.stringify(output) : null,
+          output != null ? toMysqlJsonColumn(output) : null,
           result?.error
             ? typeof result.error === "string"
               ? result.error
-              : JSON.stringify(result.error)
+              : stringifyMysqlJson(result.error)
             : null,
         ]
       );
@@ -1977,7 +2081,7 @@ const executeEditorPartialRun = async (runId, opts = {}) => {
        WHERE id = ? AND status = 'running'`,
       [
         terminal,
-        finalOutput != null ? JSON.stringify(finalOutput) : null,
+        finalOutput != null ? toMysqlJsonColumn(finalOutput) : null,
         errorMsg,
         runId,
       ]

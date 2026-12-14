@@ -9,6 +9,7 @@
 const { v4: uuidv4 } = require("uuid");
 const { pool } = require("../config/database");
 const AppError = require("../utils/AppError");
+const { stringifyMysqlJson } = require("../utils/mysqlJsonSafe");
 const { assertWorkspaceAccess } = require("./authorization.service");
 const {
   buildExecutionSnapshot,
@@ -727,7 +728,7 @@ const suspendParentForChild = async ({
              finished_at = NULL
          WHERE id = ?`,
         [
-          JSON.stringify({
+          stringifyMysqlJson({
             waiting: true,
             waitingReason: WAITING_REASON_CHILD,
             childRunId,
